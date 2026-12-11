@@ -1,5 +1,7 @@
 # Cross-tasks Architecture Description
 
+> 状态：**冻结（ADR-0038，2026-12-11）**。多仓任务编排下架：增强菜单入口置灰，代码与测试保留供未来恢复；不再投入。
+
 > Provenance: `arch reconcile` from `docs/architecture.md` (2026-10-22); split per request
 > into debate / cross-tasks pair. Scope here is cross-tasks only; debate lives in
 > `docs/architecture-debate.md`; total view stays in `docs/architecture.md`.

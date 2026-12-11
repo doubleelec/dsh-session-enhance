@@ -1117,9 +1117,9 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
           <button
             type="button" role="menuitem"
             className={C('dshe-menuitem')}
-            title="建多仓任务:扫描结构 → 建任务目录 → 拉起执行会话"
-            onClick={openTask}
-          ><span>📦 建多仓任务</span></button>
+            title="已停维护：多仓任务编排已冻结，代码保留供未来恢复"
+            disabled
+          ><span>📦 建多仓任务（已停维护）</span></button>
         </span>
       )}
     </span>

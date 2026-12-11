@@ -1,12 +1,11 @@
 # dsh-session-enhance
 
-> DSH native plugin with two functions: deliberate open-ended questions (builder/challenger/synthesizer → argument map) and run cross-repo tasks (scan → build → launch → report/collect).
-> Human-operated plugin: registers exactly one model tool (`debate_hold_foreground`, ADR-0027 foreground placeholder that only waits for the debate settlement); orders are placed from panel buttons, driven directly by the host in the background.
+> DSH native plugin with two functions: deliberate open-ended questions (builder/challenger/synthesizer → argument map) and run cross-repo tasks (scan → build → launch → report/collect). **Cross-repo task orchestration is frozen as of v0.14.4 (ADR-0038): the entry is disabled, code and tests are retained for possible future revival.**
 
 ## Features
 
 - **Deliberation**: composer `✦ Enhance` menu → deliberation item → starts from the draft as the seed question, runs builder/challenger rounds on a single-thread fork, synthesizer outputs the five-piece map (see `docs/architecture.md` §4.4a).
-- **Cross-repo tasks**: `✦ Enhance` menu → multi-repo task item → auto-scans the current session directory and prefills → `TaskDialog` creates the task with a session preview → confirm to launch (confirmation issues the directive), report/collect gathers replies (see §4.4b and `docs/adr/0026-task-autofill-preview.md`).
+- **Cross-repo tasks (frozen)**: entry disabled in the `✦ Enhance` menu; the implementation remains (scan → build → launch → report/collect) for possible revival (see §4.4b, ADR-0025~0038).
 
 ## Status
 
