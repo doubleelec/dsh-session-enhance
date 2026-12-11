@@ -365,6 +365,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [status, setStatus] = useState('idle')
   const [resolved, setResolved] = useState<AutoResolved | null>(null)
+  // 辩题可在此输入/修改:空草稿也能先开面板再写题;有草稿则预填并允许改。
+  const [question, setQuestion] = useState(prefillQuestion)
   const [turns, setTurns] = useState<Turn[]>([])
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -590,8 +592,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     // (overlay 是全局的,用户可能在对话框里切会话,串会话即从这里来)。
     // 建单成功才正常发送输入框(内容已收进 hint):用户那句以用户身份进会话,
     // 会话区首条即原话,占位 followup 排第二,标题自然取对。不再清空吞话。
-    const hint = prefillQuestion.trim()
-    if (hint === '') { setError('先在输入框写下要辩的问题'); return }
+    const hint = question.trim()
+    if (hint === '') { setError('请先写下要辩的问题（面板里可直接输入）'); return }
     // sid 快照兜底:快照丢了(老流程/异常)才用当前 liveSid,绝不传空——空 sid
     // 会让 host 兜底 first-live,把占位投进无辜会话(2026-10-30 实测)。
     // 快照与当前不一致(点了菜单后切了会话)以快照为准:问题写在哪,就投回哪。
@@ -608,7 +610,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         cwd: liveCwd,
       })
       if (!r.ok || !r.id) { setError(r.error ?? 'start failed'); return }
-      try { clearDraftOnStart?.() } catch { /* 忽略 */ }
+      try { if (prefillQuestion.trim() !== '') clearDraftOnStart?.() } catch { /* 忽略 */ }
       prefillQuestion = ''
       prefillSid = ''
       // 建单成功即最小化:辩论是后台长任务,面板缩成右下角胶囊(带 running 绿点),
@@ -806,11 +808,16 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
             {writing('synthesizer') && '✍ 制图员正在写…'}
           </div>
         )}
-        {prefillQuestion.trim() !== '' && (
-          <div className={C('dshe-resolved')}>
-            <div><b>{tr('auto.question')}</b>{prefillQuestion.trim()}</div>
-          </div>
-        )}
+        <div className={C('dshe-field')}>
+          <span>{tr('auto.question')}</span>
+          <textarea
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            disabled={status === 'running'}
+            rows={2}
+            placeholder="要辩的问题（可先开面板再写）"
+          />
+        </div>
         <div className={C('dshe-field')}>
           <span>{tr('builder.label')}</span>
           <select value={builder} onChange={(e) => setBuilder(Number(e.target.value))} disabled={status === 'running'}>
@@ -1049,20 +1056,14 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
     const input = props.useInput ? (props.useInput((s: unknown) => s) as { draft?: unknown }) : undefined
     if (typeof input?.draft === 'string') draft = input.draft
   } catch { /* store 不可用时按空处理 */ }
-  const ready = draft.trim() !== ''
+  const ready = true
   const [menu, setMenu] = useState(false)
   // 增强菜单:双入口共用草稿门(ADR-0028 反转 ADR-0025 可达性:空草稿整钮禁用)。
   // - 辩论:草稿是辩题起点,建单成功后清空输入框。
   // - 多仓任务:草稿是任务描述起点,TaskDialog 预填可改,草稿留给用户自己发。
   const openDebate = (): void => {
-    setMenu(false)
-    if (!ready) {
-      // 防线:调用方保证输入框有内容才点菜单,空草稿直接关菜单不建空单。
-      return
-    }
-    // 只读不清空:内容进对话框起点展示,等点"开始辩论"建单成功后才正常发送草稿。
-    // sid 一起快照:建单用"点菜单那一刻"的发起会话,不用"点开始"那一刻的(overlay 面板
-    // 是全局的,点开始时用户可能已切到别的会话,liveSid 会变成别的会话,占位就串了)。
+    // 草稿收进辩题起点(面板可改);草稿不清,留给用户自己发。
+    // 空草稿也允许：进入面板后再输入题，不必先在输入框打字。
     prefillQuestion = draft.trim()
     prefillSid = typeof currentSid === 'string' ? currentSid : ''
     openPanel?.()
@@ -1100,28 +1101,9 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
       <button
         type="button"
         className={C('dshe-dockbtn')}
-        title={ready ? '增强会话:创建辩论 / 建多仓任务' : '先在输入框写下任务或问题,再点增强会话'}
-        aria-haspopup="menu"
-        aria-expanded={menu}
-        onClick={() => setMenu((v) => !v)}
-        disabled={!ready}
+        title="创建辩论:输入框有内容时自动带入题,面板里仍可改;空输入也能打开面板直接写题"
+        onClick={openDebate}
       ><span>✦ 增强会话</span></button>
-      {menu && (
-        <span className={C('dshe-menu')} role="menu">
-          <button
-            type="button" role="menuitem"
-            className={C('dshe-menuitem')}
-            title="以输入框内容为起点创建辩论"
-            onClick={openDebate}
-          ><span>⚔ 创建辩论</span></button>
-          <button
-            type="button" role="menuitem"
-            className={C('dshe-menuitem')}
-            title="已停维护：多仓任务编排已冻结，代码保留供未来恢复"
-            disabled
-          ><span>📦 建多仓任务（已停维护）</span></button>
-        </span>
-      )}
     </span>
   )
 }
