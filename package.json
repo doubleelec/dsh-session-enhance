@@ -1,6 +1,6 @@
 {
   "name": "@doubleelec/dsh-session-enhance",
-  "version": "0.14.5",
+  "version": "0.14.6",
   "description": "DSH session-enhance toolkit: open-question deliberation and cross-repo task running.",
   "license": "MIT",
   "type": "module",
