@@ -4,8 +4,8 @@
 
 ## Features
 
-- **Deliberation**: composer `✦ Enhance` menu → deliberation item → starts from the draft as the seed question, runs builder/challenger rounds on a single-thread fork, synthesizer outputs the five-piece map (see `docs/architecture.md` §4.4a).
-- **Cross-repo tasks (frozen)**: entry disabled in the `✦ Enhance` menu; the implementation remains (scan → build → launch → report/collect) for possible revival (see §4.4b, ADR-0025~0038).
+- **Deliberation**: composer `⚔ 辩论` button → starts from the draft as the seed question (or type it in the panel), runs builder/challenger rounds on a single-thread fork, synthesizer outputs the five-piece map (see `docs/architecture.md` §4.4a).
+- **Cross-repo tasks (frozen)**: entry removed from the composer; the implementation remains (scan → build → launch → report/collect) for possible revival (see §4.4b, ADR-0025~0038).
 
 ## Status
 
@@ -46,7 +46,7 @@ powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
 
 ## Usage (current)
 
-1. Click the composer `✦ Enhance` button to open the deliberation panel. If the input box has text, it is prefilled as the seed question (editable in the panel); an empty input also opens the panel so you can type the question there.
+1. Click the composer `⚔ 辩论` button to open the deliberation panel. If the input box has text, it is prefilled as the seed question (editable in the panel); an empty input also opens the panel so you can type the question there.
 2. Configure three models + max rounds in the dialog (1~20, default 5; above 20 clamps to 20 with a trace in progress); question/type/lenses/background are inferred from the current session at run time.
 3. Click start to place the order; the host drives open → rounds → synthesize in the background (watch progress by panel polling, no trigger phrases).
 4. The panel polls and shows the transcript; on completion it outputs the full result-map markdown + conclusion document (`<workspace>/docs/session-enhance/`). The structured five-piece set is not parsed yet (text only).

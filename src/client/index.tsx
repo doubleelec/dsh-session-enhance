@@ -1103,7 +1103,7 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
         className={C('dshe-dockbtn')}
         title="创建辩论:输入框有内容时自动带入题,面板里仍可改;空输入也能打开面板直接写题"
         onClick={openDebate}
-      ><span>✦ 增强会话</span></button>
+      ><span>⚔ 辩论</span></button>
     </span>
   )
 }

@@ -93,7 +93,7 @@ def test_client_task_recommend_wired():
     assert "applyRecommendDefaults" in src, "panel must merge recommendation via applyRecommendDefaults"
     assert "suggestSlugFromText" in src, "panel must derive slug from description/AI title"
     assert "prefillTaskDesc" in src, "task description must be seeded from the input draft"
-    assert "✦ 增强会话" in src, "entry button must be renamed to 增强会话"
+    assert "⚔ 辩论" in src, "entry button must be renamed to 辩论"
     # ADR-0038/0025:空草稿也可点开面板,题在面板里输入;不再整钮禁用。
     stripped = re.sub(r"//.*", "", src)
     stripped = re.sub(r"/\*.*?\*/", "", stripped, flags=re.S)
