@@ -37,7 +37,11 @@ $p = "$env:USERPROFILE\.dsh\profiles\dev\node_modules\@doubleelec\dsh-session-en
 cmd /c mklink /D "$p" "<repo>"   # needs one admin approval
 # afterwards: npm run build + refresh 3090
 
-# 5) Ship to prod (3080): one elevation
+# 5) Ship to prod (3080): one elevation. Test on 3090 first — the script's
+#    preflight gate runs before installing and refuses when a declared
+#    @deepseek-ai/* range is not satisfied by the installed runtime or the
+#    web profile holds a hoisted copy at a differing version (either breaks
+#    DSH startup). -PreflightOnly runs just the gate.
 powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
 ```
 
