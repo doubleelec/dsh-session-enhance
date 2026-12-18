@@ -48,7 +48,7 @@ import {
 } from '../../src/debate/debate'
 import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, MIRROR_SOURCE_KIND, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
-import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
+import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
 import { defaultLensIds, findLens, LENS_TEMPLATES } from '../../src/debate/lenses'
 import { splitSections } from '../../src/client/sections'
@@ -668,6 +668,15 @@ describe('resident relay', () => {
     expect(isRetriableTurnError('resident-builder:timeout(20min 硬顶,已中止)')).toBe(false)
     expect(isRetriableTurnError('resident-builder:empty-output')).toBe(false)
     expect(isRetriableTurnError('aborted')).toBe(false)
+  })
+  it('工具调用协议错配:识别为不可重投并附诊断,不再白重试 3 次', () => {
+    const raw = "resident-builder:error(No function call found for function call output with call_id 'call_01a2881cf807703bb12485f7b6b5bec2')"
+    expect(isToolCallProtocolError(raw)).toBe(true)
+    expect(isRetriableTurnError(raw)).toBe(false)
+    const annotated = annotateTurnError(raw)
+    expect(annotated).toContain(raw)
+    expect(annotated).toContain('预压缩拆散')
+    expect(annotateTurnError('resident-builder:error(Internal error: boom)')).toBe('resident-builder:error(Internal error: boom)')
   })
   it('停止原因细节:error 取 provider 真因,不吞成 error', () => {
     const ev = (type: string, data: unknown) => ({ type, data })
