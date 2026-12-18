@@ -125,6 +125,8 @@ export function isContinuationHint(hint: string): boolean {
     .trim()
   if (rest === '') return true
   // 去完外壳还剩很短 → 指代(如"这个继续"),不是实质问题。
+  // 但带明确问号/实质判断词的短句(如"上 K8s?")是真问题,不误杀。
+  if (/[?？]/.test(t)) return false
   return Array.from(rest).length <= 4
 }
 /** 未决清单单项上限(超长截断,防单条吃掉整个 prompt 预算)。 */

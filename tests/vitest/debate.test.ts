@@ -313,6 +313,18 @@ describe('resolveAuto', () => {
     const real = resolveAuto(events, '主库延迟高怎么办')
     expect(real?.question).toBe('主库延迟高怎么办')
   })
+  it('承接语+system-reminder+闲聊后回落到真实用户问题', () => {
+    const events = [
+      { type: 'user/message', data: { content: '这两个 ETF 哪个更适合做电力基建？' } },
+      { type: 'assistant/message', data: { content: '先看暴露差异。' } },
+      { type: 'user/message', data: { content: '就这个问题重新辩论' } },
+      { type: 'user/message', data: { content: '<system-reminder>\nTime sampled...\n</system-reminder>' } },
+      { type: 'user/message', data: { content: '好吧，先停在这里。' } },
+      { type: 'user/message', data: { content: '我在做测试，随便说句话吧' } },
+    ]
+    const auto = resolveAuto(events, '就这个问题重新辩论')
+    expect(auto?.question).toBe('这两个 ETF 哪个更适合做电力基建？')
+  })
 })
 
 describe('session context prompts', () => {

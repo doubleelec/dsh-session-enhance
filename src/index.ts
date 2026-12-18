@@ -834,9 +834,13 @@ function lastUserText(events: { type: string; data?: unknown }[]): string {
   for (let i = events.length - 1; i >= 0; i--) {
     const ev = events[i]
     if (ev.type !== 'user/message') continue
-    const t = looseText(ev.data).trim()
+    let t = looseText(ev.data).trim()
+    // system-reminder 是宿主注入的时间/环境提示,不是用户问题;剥掉后再判断。
+    t = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim()
     // 镜像噪声口径与 debate.ts 同源(isMirrorNoise):onSide 标题 `**交锋…` 等新镜像前缀一律过滤。
-    if (t === '' || isMirrorNoise(t) || /^(?:(?:那请)?继续(?:处理|吧)?|好|好的|收到|嗯|明白|了解|确认|ok|okay)(?:[，,、\s]*(?:(?:我)?(?:继续(?:处理|吧)?|处理)|收到|好的?))*[。！!，,\s]*$/i.test(t)) continue
+    if (t === '' || isMirrorNoise(t) || isContinuationHint(t) || /^(?:(?:那请)?继续(?:处理|吧)?|好|好的|收到|嗯|明白|了解|确认|ok|okay)(?:[，,、\s]*(?:(?:我)?(?:继续(?:处理|吧)?|处理)|收到|好的?))*[。！!，,\s]*$/i.test(t)) continue
+    // 明显的测试/闲聊噪声不当辩题(短且无问号/实质判断词)。
+    if (t.length <= 12 && !/[?？吗呢]|选|比|该|要不要|为什么|怎么|如何|是否/.test(t)) continue
     return t
   }
   return ''
