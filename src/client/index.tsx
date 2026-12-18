@@ -380,9 +380,13 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           const opts = m.models.map((x) => ({ provider: x.provider, model: x.id, label: `${x.provider}/${x.name ?? x.id}` }))
           setModelOptions(opts)
           if (opts.length > 0) {
-            setBuilder(0)
-            setChallenger(Math.min(1, opts.length - 1))
-            setSynth(0)
+            // 三角色默认同一个 free-auto:先按 local-proxy/free-auto 精确找,退而求其次找任意 provider 的 free-auto,再退到列表首项。
+            const free = opts.findIndex((x) => x.provider === 'local-proxy' && x.model === 'free-auto')
+            const anyFree = free >= 0 ? free : opts.findIndex((x) => x.model === 'free-auto')
+            const def = anyFree >= 0 ? anyFree : 0
+            setBuilder(def)
+            setChallenger(def)
+            setSynth(def)
           }
         }
       } catch (e) {

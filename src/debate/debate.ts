@@ -775,7 +775,7 @@ export type DebateStatus = 'idle' | 'running' | 'done' | 'failed' | 'stopped'
 
 /** 辩论配置(v0.2:只留三模型+轮数,问题/题型/lens/背景全自动)。 */
 export interface DebateConfig {
-  /** 建构者路由,如 { provider: 'local-proxy', model: 'opencode-muse-spark-1.3' }。 */
+  /** 建构者路由,如 { provider: 'local-proxy', model: 'free-auto' }。 */
   builder: { provider: string; model: string }
   /** 挑战者路由,默认与建构者相同(单模型双角色)。 */
   challenger: { provider: string; model: string }
@@ -830,11 +830,11 @@ function budgetLines(): string[] {
   ]
 }
 
-/** 默认配置(v0.2:只留三模型+轮数,问题/题型/lens/背景全自动;v0.3 挑战者默认 flash)。 */
+/** 默认配置(v0.2:只留三模型+轮数,问题/题型/lens/背景全自动;三角色统一 free-auto)。 */
 export const DEFAULT_CONFIG = {
-  builder: { provider: 'local-proxy', model: 'opencode-muse-spark-1.3' },
-  challenger: { provider: 'local-proxy', model: 'opencode-ds41-flash' },
-  synthesizer: { provider: 'local-proxy', model: 'opencode-muse-spark-1.3' },
+  builder: { provider: 'local-proxy', model: 'free-auto' },
+  challenger: { provider: 'local-proxy', model: 'free-auto' },
+  synthesizer: { provider: 'local-proxy', model: 'free-auto' },
   maxRounds: 5,
 }
 

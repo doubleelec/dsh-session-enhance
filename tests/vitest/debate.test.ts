@@ -137,6 +137,9 @@ describe('normalizeConfig', () => {
     expect('config' in r).toBe(true)
     if ('config' in r) {
       expect(r.config.maxRounds).toBe(5)
+      expect(r.config.builder).toEqual({ provider: 'local-proxy', model: 'free-auto' })
+      expect(r.config.challenger).toEqual({ provider: 'local-proxy', model: 'free-auto' })
+      expect(r.config.synthesizer).toEqual({ provider: 'local-proxy', model: 'free-auto' })
       expect(r.config.auto).toBeUndefined()
     }
   })
@@ -545,7 +548,7 @@ describe('stepwise loop', () => {
     expect(Array.isArray(spec.request?.prompt)).toBe(true)
     expect(spec.request?.parent).toBe(parent)
     expect(spec.request?.signal).toBeDefined()
-    expect(spec.request?.agentOptions).toEqual({ provider: 'local-proxy', model: 'opencode-muse-spark-1.3' })
+    expect(spec.request?.agentOptions).toEqual({ provider: 'local-proxy', model: 'free-auto' })
     expect('toolFilter' in (spec.request ?? {})).toBe(false)
   })
   it('one-shot 非 completed 实报 stopReason,不吞成 aborted', async () => {
@@ -572,7 +575,7 @@ describe('stepwise loop', () => {
         const text = req?.prompt?.[0]?.text
         if (typeof text === 'string') prompts.push(text)
         routes.push(req?.agentOptions)
-        // 链路测试不碰防呆:双方回显不同(DEFAULT builder spark vs challenger flash,见 B7)。
+        // 链路测试不碰防呆:双方回显不同(虽然三角色默认都是 free-auto)。
         const echo = n++ === 0 ? 'MODEL:local-proxy/a' : 'MODEL:local-proxy/b'
         return {
           result: Promise.resolve({ output: [{ type: 'text', text: `${echo}\n## 结论摘要\nA\n## 详细论证\nB\n## 本轮变化\n无\nagree=false\nanswer=A` }], stopReason: 'completed' }),
@@ -589,10 +592,10 @@ describe('stepwise loop', () => {
     // label 各走各的:不再两侧都挂 builder(H1 回归前 label 全是 se-t-builder)。
     expect(labels.some((l) => typeof l === 'string' && (l as string).endsWith('-builder'))).toBe(true)
     expect(labels.some((l) => typeof l === 'string' && (l as string).endsWith('-challenger'))).toBe(true)
-    // 路由各走各的:builder=默认 spark,challenger=默认 flash(见 B7)。
+    // 三角色默认同一个 free-auto:label/label 仍各走各,路由相同不触发 model-route-ineffective。
     expect(routes).toEqual([
-      { provider: 'local-proxy', model: 'opencode-muse-spark-1.3' },
-      { provider: 'local-proxy', model: 'opencode-ds41-flash' },
+      { provider: 'local-proxy', model: 'free-auto' },
+      { provider: 'local-proxy', model: 'free-auto' },
     ])
   })
 })
