@@ -438,6 +438,8 @@ describe('stop protocol', () => {
     expect(parseAnswer('agree=true\nanswer=上 K8s 稳妥')).toBe('上 K8s 稳妥')
     expect(parseAnswer('answer：上 K8s')).toBe('上 K8s')
     expect(parseAnswer('## 结论摘要\n上 K8s 稳妥\n## 详细论证')).toContain('上 K8s')
+    // framing 三行不算答案:answer= 缺失时回落也不能把主问题/判据当成立场。
+    expect(parseAnswer('## 结论摘要\n主问题:要不要上 K8s\n判据:峰值扛得住\n价值判断:运维优先\n上 K8s 稳妥\n## 详细论证')).toBe('上 K8s 稳妥')
     expect(parseAnswer('')).toBe('')
   })
   it('detectNewInfo:相同文本无新增,缺口信号算新增', () => {
@@ -448,6 +450,20 @@ describe('stop protocol', () => {
   it('共识需双 agree + 归一化一致', () => {
     expect(isConverged(true, true, '选 A 方案。', '选A方案')).toBe(true)
     expect(isConverged(true, true, '选 A', '选 B')).toBe(false)
+  })
+  it('开题/交锋 prompt 要求先 framing:主问题 + 判据 + 价值判断', () => {
+    const open = buildBuilderPrompt('上 K8s?', [{ id: 'cost', name: '成本', description: 'd' }], 'selection')
+    expect(open).toContain('主问题:')
+    expect(open).toContain('判据:')
+    expect(open).toContain('价值判断:')
+    expect(open).toContain('没写清就不许往下铺细节')
+    const round = buildBuilderRoundPrompt('上 K8s?', '挑战者原文', 2, 5)
+    expect(round).toContain('主问题:/判据:/价值判断:')
+    expect(round).toContain('不许悄悄换判据')
+    const ch = buildChallengerPrompt('上 K8s?', '建构原文', '', 2, 5)
+    expect(ch).toContain('主问题')
+    expect(ch).toContain('判据')
+    expect(ch).toContain('列为第一条挑战,不许先钻细节')
   })
   it('prompt 不含可被照抄的内嵌括注,且带上轮次与停机信号', () => {
     const open = buildBuilderPrompt('上 K8s?', [{ id: 'cost', name: '成本', description: 'd' }], 'selection')

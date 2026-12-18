@@ -53,8 +53,9 @@ export function isConverged(aAgree: boolean, bAgree: boolean, aAnswer: string, b
  * v7: + question 承接语消解(`isContinuationHint`:hint 只有指代没有实质问题时视为无 hint,
  *      回落找真正的用户问题;question 是对意图理解后的清晰描述,不是一句指代)
  *      + 已决事项账本(`settledItemsOf` + 焦点块第三段:中间结论已决不得重开)。
+ * v8: + 结论摘要开头三行 framing(主问题/判据/价值判断),parseAnswer 回落时剔除这三行。
  */
-export const STOP_PROTOCOL_VERSION = 7
+export const STOP_PROTOCOL_VERSION = 8
 
 /**
  * agree 自报解析:只认显式接受(大小写/全角/中文容忍)。
@@ -72,7 +73,10 @@ export function parseAnswer(text: string): string {
   const m = text.match(/(^|\n)\s*answer\s*[=:：]\s*([^\n]+)/i)
   if (m) return m[2].trim()
   const sec = text.match(/##\s*结论摘要\s*([\s\S]*?)(?=\n##\s*|$)/)
-  return sec ? sec[1].trim().slice(0, 500) : ''
+  if (!sec) return ''
+  // framing 三行不是答案:answer= 缺失时回落也不能把「主问题:…」当成立场。
+  const body = sec[1].split('\n').filter((l) => !/^\s*(主问题|判据|价值判断)\s*[:：]/.test(l)).join('\n').trim()
+  return body.slice(0, 500)
 }
 
 /**
@@ -819,7 +823,7 @@ export const ROUND_DETAIL_MAX_CHARS = 1800
 function budgetLines(): string[] {
   return [
     `篇幅预算(硬约束,超了就删重述,不要删结论):`,
-    `   ## 结论摘要:≤5 行;`,
+    `   ## 结论摘要:≤8 行(其中开头三行是 framing,不算立场正文);`,
     `   ## 详细论证:≤${ROUND_DETAIL_MAX_CHARS} 字;`,
     `   ## 本轮变化:≤3 行。`,
     `   不要复述对方原文超过两句,不要重抄上一轮已结项的内容;引用只需给短语 + 轮次。`,
@@ -959,6 +963,7 @@ export function buildBuilderPrompt(question: string, lenses: LensTemplate[], que
     `${lensList}`,
     ``,
     `要求:`,
+    `0. 先提炼主问题(framing):在「## 结论摘要」开头固定三行「主问题:」(这道题真正要裁决的一件事,不是题面改写)、「判据:」(按什么目标函数比候选:收益/风险/适配/持有期,写清谁优先)、「价值判断:」(主问题里藏的偏好归属,不许伪装成事实);没写清就不许往下铺细节。`,
     `1. 列出候选主张(允许多个并列),每个配支撑理由与置信度(0~1)。`,
     `2. 每条关键断言先分类型:事实(可外部检验)/推理(链条)/价值判断(偏好,只记录归属)。`,
     `4. 事实必须带出处指针(如"需求 §3.2");没有出处的"能"一律标为缺失,不许写成"能"。`,
@@ -1010,6 +1015,7 @@ export function buildBuilderRoundPrompt(
     `${challengerOutput}`,
     ``,
     `要求:`,
+    `0. 交锋轮先核对 framing:若挑战者指出主问题/判据错,先在「## 结论摘要」开头按开题格式重写三行「主问题:/判据:/价值判断:」,再逐条回应;若没被挑战,原三行照抄,不许悄悄换判据。`,
     `1. 逐条回应挑战:有编号清单时**按编号**逐条给结论(接受并说明改成什么 / 守住并给证据指针 / 部分接受并划清边界),不许含糊带过,不许跳号。`,
     `2. 事实必须带出处指针;没有出处的"能"一律标为缺失。禁用黑话:大概能、基本满足、总体可行、原则上可以、差不多、应该没问题。`,
     ...budgetLines(),
@@ -1053,7 +1059,8 @@ export function buildChallengerPrompt(
     `建构者上一轮输出:\n${builderOutput}`,
     ``,
     `要求:`,
-    `1. 先钢人化复述:用自己的话复述对方最强的版本(≤3 句),复述不对本轮无效。`,
+    `1. 先钢人化复述:用自己的话复述对方最强的版本(≤3 句),复述不对本轮无效;复述里必须先点明你理解的「主问题」和「判据」,再开火——主问题/判据被偷换时,这本身就是一条挑战。`,
+    `   若对方没在结论摘要给出「主问题:/判据:/价值判断:」三行,列为第一条挑战,不许先钻细节。`,
     `2. 每条挑战必须引用对方原文(给短语 + 轮次),承认有道理的部分写进 concession。`,
     `3. 只接受对方当前答案时才置 agree=true;agree=true 却写新答案视为无效。`,
     `4. 禁用黑话(同建构者)。同时自报模型身份,格式:MODEL:<provider>/<model>;没有环境查询工具,不知道就写 MODEL:unknown,不许编造。`,
