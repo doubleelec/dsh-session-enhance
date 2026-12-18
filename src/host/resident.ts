@@ -275,6 +275,22 @@ export async function createResidentPair(
  */
 export function isRetriableTurnError(message: string): boolean {
   return /^resident-(builder|challenger):error(\(|$)/.test(message)
+    && !isToolCallProtocolError(message)
+}
+
+/**
+ * 工具调用协议错配(orphan function_call_output / duplicate call_id 等)是会话
+ * 历史形状问题:同一会话重投每次都会重放同一份坏历史,重试 3 次没有意义,
+ * 还会掩盖真因。识别到时快速失败,并给使用者明确的诊断方向。
+ */
+export function isToolCallProtocolError(message: string): boolean {
+  return /no function call found for function call output|function_call_output|duplicate function_call|tool.?call.?id|call_id/i.test(message)
+}
+
+/** 协议错配附诊断信息;其他错误保持原文不变。 */
+export function annotateTurnError(message: string): string {
+  if (!isToolCallProtocolError(message)) return message
+  return `${message} [诊断:会话历史里的工具调用结果缺少配对的 function_call,通常是 auto 预压缩拆散了工具调用组;该错配在同一会话重投不会自愈,请新开一局或改用固定模型。]`
 }
 
 /**
@@ -296,9 +312,11 @@ export async function driveResidentTurn(
       return await driveResidentOnce(agent, prompt, role, signal, onStream, opts?.pollMs)
     } catch (e) {
       lastErr = e instanceof Error ? e : new Error(String(e))
-      if (!isRetriableTurnError(lastErr.message) || signal.aborted) throw lastErr
+      if (!isRetriableTurnError(lastErr.message) || signal.aborted) {
+        throw new Error(annotateTurnError(lastErr.message))
+      }
       if (attempt === RESIDENT_TURN_ATTEMPTS) {
-        throw new Error(`${lastErr.message.replace(/\)$/, '')},重投 ${RESIDENT_TURN_ATTEMPTS} 次仍失败)`)
+        throw new Error(annotateTurnError(`${lastErr.message.replace(/\)$/, '')},重投 ${RESIDENT_TURN_ATTEMPTS} 次仍失败)`))
       }
     }
   }
