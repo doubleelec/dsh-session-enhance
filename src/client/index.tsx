@@ -181,14 +181,6 @@ const DICTS: Record<string, Record<string, string>> = {
 }
 
 // ---------- 题型名仅用于展示自动判断结果(分类由 host 的 classifyQuestion 定) ----------
-// v0.1 模型下拉:先给 local-proxy 现有池,插件版设置页可扩展。
-const MODELS = [
-  { provider: 'local-proxy', model: 'opencode-muse-spark-1.3' },
-  { provider: 'local-proxy', model: 'ds4-flash-nothink' },
-  { provider: 'local-proxy', model: 'opencode-ds41-flash' },
-  { provider: 'local-proxy', model: 'auto-adaptive' },
-  { provider: 'local-proxy', model: 'free-auto' },
-]
 
 interface Turn { seq: number; role: string; round: number; text: string }
 interface RoundAudit {
@@ -274,9 +266,7 @@ function useTr(): (k: string, vars?: Record<string, string | number>) => string 
   }, [])
 }
 
-function routeLabel(r: { provider: string; model: string }): string {
-  return `${r.provider}/${r.model}`
-}
+
 
 // 人话标签见 ./labels(纯函数,单测不拖 React/CSS)。
 
@@ -356,6 +346,52 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [builder, setBuilder] = useState(0)
   const [challenger, setChallenger] = useState(2)
   const [synth, setSynth] = useState(0)
+  const [modelsInfo, setModelsInfo] = useState<{
+    ok: boolean
+    providers: Array<{ id: string; name: string }>
+    models: Array<{ provider: string; id: string; name: string }>
+    providerErrors: Array<{ provider: string; error: string }>
+    current: { provider: string; model: string } | null
+    error?: string
+  } | null>(null)
+  const [modelOptions, setModelOptions] = useState<Array<{ provider: string; model: string; label: string }>>([])
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const m = await api<{
+          ok: boolean
+          providers?: Array<{ id: string; name: string }>
+          models?: Array<{ provider: string; id: string; name: string }>
+          providerErrors?: Array<{ provider: string; error: string }>
+          current?: { provider: string; model: string } | null
+          error?: string
+        }>('task/models', {})
+        if (!alive) return
+        setModelsInfo({
+          ok: m.ok,
+          providers: m.providers ?? [],
+          models: m.models ?? [],
+          providerErrors: m.providerErrors ?? [],
+          current: m.current ?? null,
+          error: m.error,
+        })
+        if (m.ok && Array.isArray(m.models)) {
+          const opts = m.models.map((x) => ({ provider: x.provider, model: x.id, label: `${x.provider}/${x.name ?? x.id}` }))
+          setModelOptions(opts)
+          if (opts.length > 0) {
+            setBuilder(0)
+            setChallenger(Math.min(1, opts.length - 1))
+            setSynth(0)
+          }
+        }
+      } catch (e) {
+        if (!alive) return
+        setModelsInfo({ ok: false, providers: [], models: [], providerErrors: [], current: null, error: String(e) })
+      }
+    })()
+    return () => { alive = false }
+  }, [])
   // 轮数输入存字符串:空串就是空串,backspace 删得掉;提交时再转数字(空/非法回落默认 5,钳到 1~20)。
   // 存 number 会 Number('')===0 回填,删出 0 后再也删不掉(线上实测:5→backspace→0→删不掉)。
   const [roundsText, setRoundsText] = useState('5')
@@ -600,10 +636,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     const sidToSend = prefillSid !== '' ? prefillSid : liveSid
     if (sidToSend === '') { setError('拿不到发起会话 id,请关掉面板、在目标会话输入框重新点"创建辩论"'); return }
     try {
+      if (modelOptions.length === 0) { setError('模型列表未就绪,请稍候或检查 llm 服务'); return }
       const r = await api<{ ok: boolean; id?: string; error?: string }>('start', {
-        builder: MODELS[builder],
-        challenger: MODELS[challenger],
-        synthesizer: MODELS[synth],
+        builder: (modelOptions[builder] ?? modelOptions[0]) as { provider: string; model: string },
+        challenger: (modelOptions[challenger] ?? modelOptions[0]) as { provider: string; model: string },
+        synthesizer: (modelOptions[synth] ?? modelOptions[0]) as { provider: string; model: string },
         maxRounds: roundsToSubmit(),
         hint,
         sid: sidToSend,
@@ -820,22 +857,28 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('builder.label')}</span>
-          <select value={builder} onChange={(e) => setBuilder(Number(e.target.value))} disabled={status === 'running'}>
-            {MODELS.map((m, i) => <option key={i} value={i}>{routeLabel(m)}</option>)}
+          <select value={builder} onChange={(e) => setBuilder(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+            {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('challenger.label')}</span>
-          <select value={challenger} onChange={(e) => setChallenger(Number(e.target.value))} disabled={status === 'running'}>
-            {MODELS.map((m, i) => <option key={i} value={i}>{routeLabel(m)}</option>)}
+          <select value={challenger} onChange={(e) => setChallenger(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+            {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('synth.label')}</span>
-          <select value={synth} onChange={(e) => setSynth(Number(e.target.value))} disabled={status === 'running'}>
-            {MODELS.map((m, i) => <option key={i} value={i}>{routeLabel(m)}</option>)}
+          <select value={synth} onChange={(e) => setSynth(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+            {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
+        {modelsInfo === null && <div className={C('dshe-note')}>provider/model 列表加载中…</div>}
+        {modelsInfo !== null && !modelsInfo.ok && (
+          <div className={C('dshe-recfail')}>
+            <div><b>provider/model 列表获取失败:</b>{modelsInfo.error ?? 'unknown'}</div>
+          </div>
+        )}
         <div className={C('dshe-field')}>
           <span>{tr('rounds.label')}</span>
           <input type="number" min={1} max={20} value={roundsText} placeholder="5(默认)" onChange={(e) => setRoundsText(e.target.value)} disabled={status === 'running'} />
