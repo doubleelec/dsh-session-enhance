@@ -467,6 +467,40 @@ describe('stop protocol', () => {
     expect(t.maxMissingSectionRate).toBe(0.1)
   })
 
+  it('S31 synthesis 可用性判定与结构化兜底', async () => {
+    const mod = await import('../../src/debate/debate')
+    expect(mod.isSynthesisUsable('')).toBe(false)
+    expect(mod.isSynthesisUsable('undefined')).toBe(false)
+    expect(mod.isSynthesisUsable('## 决策摘要\n- 结论:x\n- 建议下一步:\n  1. a\n## 成果地图(五件套)\n1. 视角清单:')).toBe(true)
+    const fallback = mod.buildStructuredSynthesisFallback({
+      question: 'Q',
+      rounds: [toDebateRound(1, 'agree=false\nanswer=A', 'agree=false\nanswer=B', '')],
+      stopReason: 'maxRounds',
+      maxRounds: 5,
+      gapSpans: [],
+    })
+    expect(fallback).toContain('## 决策摘要')
+    expect(fallback).toContain('## 成果地图')
+    expect(fallback).toContain('建议下一步')
+  })
+
+  it('S31 synthesis 可用性判定与结构化兜底', async () => {
+    const mod = await import('../../src/debate/debate')
+    expect(mod.isSynthesisUsable('')).toBe(false)
+    expect(mod.isSynthesisUsable('undefined')).toBe(false)
+    expect(mod.isSynthesisUsable('## 决策摘要\n- 结论:x\n- 建议下一步:\n  1. a\n## 成果地图(五件套)\n1. 视角清单:')).toBe(true)
+    const fallback = mod.buildStructuredSynthesisFallback({
+      question: 'Q',
+      rounds: [toDebateRound(1, 'agree=false\nanswer=A', 'agree=false\nanswer=B', '')],
+      stopReason: 'maxRounds',
+      maxRounds: 5,
+      gapSpans: [],
+    })
+    expect(fallback).toContain('## 决策摘要')
+    expect(fallback).toContain('## 成果地图')
+    expect(fallback).toContain('建议下一步')
+  })
+
   it('parseAgree 只认显式接受(含全角与中文)', () => {
     expect(parseAgree('## 结论摘要\nagree=true\nanswer=上 K8s')).toBe(true)
     expect(parseAgree('agree = True')).toBe(true)
@@ -659,9 +693,10 @@ describe('stepwise loop', () => {
     await stepRound(fakeSubagents(['b2', 'c2']) as never, parent, s, signal)
     expect(s.round).toBe(2)
     await expect(stepRound(fakeSubagents(['b3', 'c3']) as never, parent, s, signal)).rejects.toThrow('rounds-exhausted')
-    const { mapText } = await stepSynthesize(fakeSubagents(['map']) as never, parent, s, signal)
-    expect(mapText).toBe('map')
-    expect(s.mapText).toBe('map')
+    const { mapText } = await stepSynthesize(fakeSubagents(['## 决策摘要\n- 结论:上 K8s\n- 收敛状况:未收敛\n- 关键分歧:无\n- 主要依据:实录\n- 建议下一步:\n  1. 核对\n## 成果地图(五件套)\n1. 视角清单:\n- x\n2. 论证:\n- 主张:x\n3. 依据:\n- 断言:x\n4. 分歧:\n- 无\n5. 缺口:\n- 无']) as never, parent, s, signal)
+    expect(mapText).toContain('## 决策摘要')
+    expect(mapText).toContain('## 成果地图')
+    expect(s.mapText).toContain('## 成果地图')
     expect(sessions).toBeDefined()
   })
   it('配置不同模型但回显一致 → 防呆停机', async () => {

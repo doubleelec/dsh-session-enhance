@@ -1,6 +1,6 @@
 # dsh-session-enhance Action Plan
 
-> Resume point: Wave 7 - in flight: S29,S30 - blocked: none
+> Resume point: Wave 7 - in flight: S29,S30,S31 - blocked: none
 > S21 落定——`architecture.md` 正名为全工程唯一架构（双功能：辩论 §4.4a + 任务 §4.4b）；`debate-design.md` 收敛为辩论 v0.1 冻结草稿；CONTEXT 补多仓任务五词；README 重写双功能。
 > v0.14.0 全量更名（`dsh-debate` → `dsh-session-enhance`，不兼容旧路由/KV/报告路径）+ 去模型工具（人工操作插件，不再注册旧 `debate_*`/`task_*` 工具名）。
 > S20 落定：测试单目录 + 占位换活门 + 文档补齐，双绿 + ALL CLEAR。
@@ -96,8 +96,8 @@ pm run test:sandbox,含新增 task 22 + 增强 label 1)+ tsc/build 绿 + pytest 
 | S27 | host 内聚 P0 摘出(cage+resident):src/host/types.ts + cage.ts + resident.ts + module.toml/HOST-01/02 + tests/src/host/ 镜像;index 只留路由表 + 重导出(旧面兼容);debate.test.ts 直连 src/host/*;SYM-01 + allowlist 门同步;文档同步(4.2/4.3/test_index) | done (2026-10-21) | arch check ALL CLEAR + pytest 15 passed + sandbox 229/229 + build 208.37kB |
 | S25 | Context 收成单总图:删 debate/task 分图(功能区分在内部，黑盒不分图);Elements 指向 4.4a/4.4b 时序;Logical 保持单整体图;Task 子图目录名同步 cross_tasks | done (2026-10-21) | arch check ALL CLEAR + pytest 29 passed/5 skipped + sandbox 229/229 |
 | S28 | 结构化轮次产物合约 + schema 修复重试（ADR-0040）：定义 round control/render schema_version；解析失败一次 repair；旧局兼容回放 | done (2026-12-20) | vitest 302 passed + arch ALL CLEAR；resident/single/one-shot repair元数据贯通；round记录含schemaVersion/control/parseMeta；旧局兼容 |
-| S29 | 门控停机状态机（ADR-0041）：阶段推进 + min_rounds + 停机类型细分；收敛/饱和/证据不足门 | in-progress | 已落 min_rounds>=2 + framework_aligned + no-material-change + unmet gates + report stage；待补：更完整UI状态展示与S30审计门联动收尾 |
-| S30 | 审计接入控制：引用/指针/缺段/未决关闭率进入 judge，触发补证子轮 | in-progress | 已落 round.metrics、审计阻断/证据不足升级、focus补证提示；待补：阈值配置接线与集成测试 |
-| S31 | stage 管线解耦 + synthesizer repair/结构化降级（ADR-0042） | pending | single/resident/oneShot 共用 stage 契约；synth 故障产物结构完整 |
+| S29 | 门控停机状态机（ADR-0041）：阶段推进 + min_rounds + 停机类型细分；收敛/饱和/证据不足门 | in-progress | 已落 min_rounds>=2 + framework_aligned + no-material-change + unmet gates + report/state stage；待补：阶段状态机细化与UI字段完善 |
+| S30 | 审计接入控制：引用/指针/缺段/未决关闭率进入 judge，触发补证子轮 | in-progress | 已落 round.metrics、审计阻断/证据不足升级、focus补证提示、阈值归一化；待补：阈值配置接线与集成测试 |
+| S31 | stage 管线解耦 + synthesizer repair/结构化降级（ADR-0042） | in-progress | 已落 synthesizer 可用性判定+一次修复重试+结构化降级兜底；待补：stage 契约抽取与三驱动共用测试 |
 | S32 | 错误分级与可观测：retriable/degradable/fatal + stage/error_code/attempt 落盘与 UI 动作 | pending | 注入故障可定位；无原始 undefined 穿透 |
 | S33 | 回放评测基线：黄金集 + 指标（收敛轮次/未决关闭率/引用命中率/幻觉指针率/可执行率） | pending | 固定基线可重复运行；prompt/规则改动有回归报告 |

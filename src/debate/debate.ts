@@ -1550,6 +1550,74 @@ export function buildSynthesizerPrompt(question: string, transcript: string, que
     `3. 依据:每条断言分四行——断言 / 类型(事实/推理/价值) / 状态(已支撑/推断/缺失/矛盾) / 出处指针。`,
     `4. 分歧:先列已一致(短行),再列真不一致,每条注明事实分歧还是价值排序分歧。`,
     `5. 缺口:每行"缺什么 + 建议补法(查文档/跑测试/压测/找人确认)"。`,
+    `6. 不要输出 JSON，不要输出 undefined/null 占位，不要重复标题。`,
+  ].join('\n')
+}
+
+export function buildSynthesizerRepairPrompt(original: string): string {
+  return [
+    '你上一条制图输出格式不完整。请只修格式，不改事实判断。',
+    '必须包含且仅按此顺序输出两个顶级标题：',
+    `## ${DECISION_SECTION}`,
+    '## 成果地图(五件套,放在决策摘要之后)',
+    '决策摘要下必须包含：结论、收敛状况、关键分歧、主要依据、建议下一步。成果地图必须包含1-5五个部分。',
+    '不要输出 JSON/undefined/null/重复标题。下面是原文，请修复后完整重发：',
+    '',
+    original,
+  ].join('\n')
+}
+
+export function isSynthesisUsable(text: string): boolean {
+  const t = (text ?? '').trim()
+  if (t === '') return false
+  if (/^\s*(undefined|null)\s*$/i.test(t)) return false
+  const hasDecision = new RegExp(`^##\\s*${DECISION_SECTION}`, 'm').test(t) || t.includes(`## ${DECISION_SECTION}`)
+  const hasMap = /##\s*成果地图/.test(t)
+  const hasNext = /建议下一步/.test(t)
+  // allow short but structured synthesis (tests / minimal fallback text)
+  return hasDecision && hasMap && hasNext
+}
+
+export function buildStructuredSynthesisFallback(input: {
+  question: string
+  rounds: DebateRound[]
+  stopReason: StopReason | null
+  maxRounds: number
+  gapSpans?: GapSpan[]
+}): string {
+  const decision = buildFallbackSummary(input.question, input.rounds, input.stopReason, input.maxRounds, input.gapSpans)
+  const last = input.rounds[input.rounds.length - 1]
+  const builder = last?.builderAnswer?.trim() || '未给出'
+  const challenger = last?.challengerAnswer?.trim() || '未给出'
+  const pending = (last?.pendingItems ?? []).filter((s) => s.trim() !== '')
+  const unresolved = pending.length > 0 ? pending : (input.gapSpans ?? []).filter(g => g.lastRound >= input.rounds.length).slice(0, 5).map(g => g.gap)
+  const disagreements = builder !== challenger
+    ? [`- 建构方最后立场：${builder}`, `- 挑战方最后立场：${challenger}`]
+    : ['- 双方最终答案文本一致；如有分歧见未决清单/缺口。']
+  const gaps = unresolved.length > 0
+    ? unresolved.map((g) => `- 缺口：${g}\n  - 建议补法：补齐可核验证据后重开一局验证`)
+    : ['- 缺口：无明确未决项记录\n  - 建议补法：按结论做一次小范围实测/文档核对']
+  return [
+    decision,
+    '',
+    '## 成果地图(五件套,放在决策摘要之后)',
+    '1. 视角清单:',
+    '- 建构方: 给出当前最可执行方案并说明依据。',
+    '- 挑战方: 指出风险、缺口与反例。',
+    '2. 论证:',
+    `- 主张: ${builder}`,
+    '  - 支撑理由: 见各轮“详细论证/结论摘要”。',
+    '  - 反例: 见各轮挑战与未决清单。',
+    '  - 置信度: 中（制图失败后结构化降级）',
+    '3. 依据:',
+    '- 断言: 本次结论基于辩论实录与判定记录',
+    '  - 类型: 推理',
+    '  - 状态: 推断',
+    '  - 出处指针: 见 transcript / rounds 审计记录',
+    '4. 分歧:',
+    ...disagreements,
+    '5. 缺口:',
+    ...gaps,
   ].join('\n')
 }
 

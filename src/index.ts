@@ -24,7 +24,7 @@ import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, v
 export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
 import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
-import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage } from './debate/debate'
+import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage } from './debate/debate'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -2144,7 +2144,18 @@ export async function stepSynthesize(
   const cfg = session.config
   const auto = requireAuto(session)
   live?.onStart?.('synthesizer')
-  const mapText = await askSubagent(subagents, parent, session.id, 'synthesizer', buildSynthesizerPrompt(auto.question, renderTranscriptForSynthesizer(session.transcript), auto.questionType), cfg.synthesizer, signal)
+  const prompt = buildSynthesizerPrompt(auto.question, renderTranscriptForSynthesizer(session.transcript), auto.questionType)
+  let mapText = await askSubagent(subagents, parent, session.id, 'synthesizer', prompt, cfg.synthesizer, signal)
+  if (!isSynthesisUsable(mapText)) {
+    try {
+      const repaired = await askSubagent(subagents, parent, session.id, 'synthesizer', buildSynthesizerRepairPrompt(String(mapText ?? '')), cfg.synthesizer, signal)
+      mapText = isSynthesisUsable(repaired)
+        ? repaired
+        : buildStructuredSynthesisFallback({ question: auto.question, rounds: session.rounds, stopReason: session.stopReason, maxRounds: session.config.maxRounds, gapSpans: gapSpansOf(session) })
+    } catch {
+      mapText = buildStructuredSynthesisFallback({ question: auto.question, rounds: session.rounds, stopReason: session.stopReason, maxRounds: session.config.maxRounds, gapSpans: gapSpansOf(session) })
+    }
+  }
   pushEntry(session, 'synthesizer', cfg.maxRounds + 1, mapText)
   live?.onSide?.('synthesizer', mapText)
   // 结构化地图暂不解析:v0.1 只产 markdown 文本,map 置 null(不返空壳)。
