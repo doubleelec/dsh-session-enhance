@@ -306,6 +306,22 @@ export async function driveResidentTurn(
   onStream?: (preview: { kind: 'text' | 'tools'; text: string }) => void,
   opts?: { pollMs?: number },
 ): Promise<string> {
+  return (await driveResidentTurnWithMeta(agent, prompt, role, signal, onStream, opts)).text
+}
+
+export interface ResidentTurnResult {
+  text: string
+  meta: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] }
+}
+
+export async function driveResidentTurnWithMeta(
+  agent: ResidentAgent,
+  prompt: string,
+  role: 'builder' | 'challenger',
+  signal: AbortSignal,
+  onStream?: (preview: { kind: 'text' | 'tools'; text: string }) => void,
+  opts?: { pollMs?: number },
+): Promise<ResidentTurnResult> {
   let lastErr: Error | null = null
   for (let attempt = 1; attempt <= RESIDENT_TURN_ATTEMPTS; attempt++) {
     if (signal.aborted) throw new Error('aborted')
@@ -332,7 +348,7 @@ async function driveResidentOnce(
   signal: AbortSignal,
   onStream?: (preview: { kind: 'text' | 'tools'; text: string }) => void,
   pollMs: number = PROGRESS_POLL_MS,
-): Promise<string> {
+): Promise<ResidentTurnResult> {
   if (signal.aborted) throw new Error('aborted')
   const boundary = readResidentEvents(agent).length
   agent.followup({
@@ -427,11 +443,11 @@ async function driveResidentOnce(
   const text = extractHandoffConclusion(suffix)
   if (text === null || text.trim() === '') throw new Error(`resident-${role}:empty-output`)
   const parsed = parseRoundControl(text, role, 0)
-  if (!needsControlRepair(parsed)) return text
+  if (!needsControlRepair(parsed)) return { text, meta: parsed.meta }
   try {
     const repaired = await driveResidentOnce(agent, buildControlRepairPrompt(text, parsed.meta.errors), role, signal, onStream, pollMs)
-    return repaired
+    return { text: repaired.text, meta: { ...repaired.meta, repair_attempted: true, repair_succeeded: !needsControlRepair(parseRoundControl(repaired.text, role, 0)), errors: repaired.meta.errors } }
   } catch {
-    return text
+    return { text, meta: { ...parsed.meta, repair_attempted: true, repair_succeeded: false, errors: [...parsed.meta.errors, 'repair failed'] } }
   }
 }

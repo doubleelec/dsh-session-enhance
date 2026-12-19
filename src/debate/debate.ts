@@ -728,6 +728,8 @@ export interface DebateRound {
    * null=本轮无文件型指针(跟 quoteAudit.hitRate=null 同一哲学)。
    */
   pointerAudit?: PointerAudit | null
+  /** 结构化控制产物 schema 版本(ADR-0040,S28)。缺失=旧局。 */
+  schemaVersion?: number
   /** 结构化控制产物(ADR-0040,S28)。缺失表示旧局/legacy 解析。 */
   builderControl?: RoundControl | null
   challengerControl?: RoundControl | null
@@ -1019,6 +1021,7 @@ export function toDebateRound(
     })(),
     // exists 没给(纯函数单测/旧调用) → 不验,记 null(无指针与没验都用 null,都是"无可审计数")。
     pointerAudit: exists ? auditPointers(currCombined, exists) : null,
+    schemaVersion: ROUND_SCHEMA_VERSION,
     builderControl: bCtl.control,
     challengerControl: cCtl.control,
     parseMeta: parseMetaOverride ?? { builder: bCtl.meta, challenger: cCtl.meta },

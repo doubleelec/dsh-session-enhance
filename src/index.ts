@@ -22,9 +22,9 @@ import type { AgentsLike, ParentAgent, ResidentAgent, ResidentPair, TextContentB
 export type { AgentsLike, ParentAgent, ResidentAgent, ResidentPair, TextContentBlock, AgentPresetsLike, ResidentSetupCtx, SubagentsLike } from './host/types'
 import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, textOf, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
 export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
-import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn } from './host/resident'
-export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn } from './host/resident'
-import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf } from './debate/debate'
+import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
+export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
+import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision } from './debate/debate'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -1514,7 +1514,7 @@ export async function runHostDebate(
     // 按轮唤醒(ADR-0027):开题完成即唤醒一次(水位 0),让占位模型发开题主节点。
     // 唤醒失败不拦辩论——hold 侧水位已超已见会直接过,纯属早晚问题。
     try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦交锋 */ }
-    let stop: 'convergence' | 'saturation' | 'maxRounds' | null = null
+    let stop: StopReason | null = null
     for (let r = 1; r <= session.config.maxRounds; r++) {
       if (signal.aborted) throw new Error('aborted')
       // S17 接管快照:每轮边界采一次发起会话忙闲(轮询不订阅,host 侧无 parent.ctx 监听保证)。
@@ -1562,7 +1562,10 @@ export async function runHostDebate(
       // 放判定之后、停机分支之前——convergence/saturation 的 break 也经过这里,
       // 模型先拿本轮小结发主节点,终局落定再拿结算文案收尾。
       try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦停机判定 */ }
-      if (verdict === 'convergence') {
+      if (verdict === 'framework_aligned') {
+        setProgress(session, `第 ${r}/${session.config.maxRounds} 轮双方答案一致,但仅为框架一致(未过最小轮次/门控),继续验证`)
+        mirror(parent, session, `⚠️ 第 ${r} 轮双方 agree 同一答案,但仅为框架一致(待验证),不记为收敛——继续验证。`)
+      } else if (verdict === 'convergence') {
         stop = 'convergence'
         const atCap = r >= session.config.maxRounds
         setProgress(session, atCap
@@ -1572,26 +1575,28 @@ export async function runHostDebate(
           ? `✅ 第 ${r} 轮双方 agree 同一答案,但上限就是 ${session.config.maxRounds} 轮——这是压线共识,不是提前收敛。轮数给得刚好还是偏紧,看收尾陈述里的提示再定。进入制图。`
           : `✅ 共识收敛:第 ${r} 轮双方 agree 同一答案,交锋提前结束,进入制图。`)
         break
-      }
-      if (verdict === 'saturation') {
-        stop = 'saturation'
+      } else if (verdict === 'saturation' || verdict === 'evidence_insufficient') {
+        stop = verdict
         const stalled = session.rounds[session.rounds.length - 1]?.pendingItems
         // 停滞优先于循环:清单逐条相同 × 多轮是更强的停机信号,循环判据已显式排除静止清单,
         // 这里再按顺序兜底一次(判据改了顺序也不误报)。
         const isStalled = pendingStalled(session.rounds)
         const looped = !isStalled && isTopicLoop(session.rounds)
-        setProgress(session, looped
-          ? `第 ${r}/${session.config.maxRounds} 轮议题循环(清单清不空、答案面不动),提前停机`
-          : `第 ${r}/${session.config.maxRounds} 轮焦点停滞/无新增,提前停机`)
-        mirror(parent, session, looped
-          ? `🛑 议题循环:第 ${r} 轮起连续多轮清单清不空、答案面不动(同一格子里换尺子打转),再谈只是烧轮次,提前收尾进入制图。结论面没动,不是没谈完。`
-          : isStalled && stalled && stalled.length > 0
-            ? `🛑 焦点停滞:第 ${r} 轮起未决清单连续两轮没变(仍是 ${stalled.length} 条),再谈也不会推进,提前收尾进入制图。`
-            : `🛑 覆盖饱和:第 ${r} 轮无新增视角/缺口/状态变化,交锋提前结束,进入制图。`)
+        if (verdict === 'evidence_insufficient') {
+          setProgress(session, `第 ${r}/${session.config.maxRounds} 轮证据不足,停止继续辩论`)
+          mirror(parent, session, `🛑 证据不足:第 ${r} 轮未满足收敛门(证据/可核验性不足),进入制图。`)
+        } else {
+          setProgress(session, looped
+            ? `第 ${r}/${session.config.maxRounds} 轮议题循环(清单清不空、答案面不动),提前停机`
+            : `第 ${r}/${session.config.maxRounds} 轮焦点停滞/无新增,提前停机`)
+          mirror(parent, session, looped
+            ? `🛑 议题循环:第 ${r} 轮起连续多轮清单清不空、答案面不动(同一格子里换尺子打转),再谈只是烧轮次,提前收尾进入制图。结论面没动,不是没谈完。`
+            : isStalled && stalled && stalled.length > 0
+              ? `🛑 焦点停滞:第 ${r} 轮起未决清单连续两轮没变(仍是 ${stalled.length} 条),再谈也不会推进,提前收尾进入制图。`
+              : `🛑 覆盖饱和:第 ${r} 轮无新增视角/缺口/状态变化,交锋提前结束,进入制图。`)
+        }
         break
-      }
-      if (r < session.config.maxRounds) setProgress(session, `第 ${r}/${session.config.maxRounds} 轮完成,进入第 ${r + 1} 轮`)
-      if (r === session.config.maxRounds) {
+      } else if (verdict === 'maxRounds') {
         stop = 'maxRounds'
         // 跑满细分:一方已接受(答案归一化一致,只剩记账分歧)≠ 谈崩——结论可用,直接在进度里说清。
         // 同源判据见 debate.ts isOneSidedAccept(这里只有单轮,用 rounds 拼一轮数组复用它)。
@@ -1600,6 +1605,8 @@ export async function runHostDebate(
         if (oneSided) {
           setProgress(session, `跑满 ${session.config.maxRounds} 轮:一方已接受同一答案,只剩记账分歧——结论可用,进入制图`)
         }
+      } else if (r < session.config.maxRounds) {
+        setProgress(session, `第 ${r}/${session.config.maxRounds} 轮完成,进入第 ${r + 1} 轮`)
       }
     }
     session.stopReason = stop ?? 'maxRounds'
@@ -1943,19 +1950,22 @@ export async function stepRoundResident(
   // v4 焦点账本:上一轮挑战者的未决清单原样带进本轮,只谈这些。
   const focus = focusBlockOf(session)
   live?.onStart?.('builder')
-  const bOut = await driveResidentTurn(pair.builder, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
+  const bRes = await driveResidentTurnWithMeta(pair.builder, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
     (p) => { session.streaming.builder = { round: next, kind: p.kind, text: p.text } })
+  const bOut = bRes.text
   delete session.streaming.builder
   pushEntry(session, 'builder', next, bOut)
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
   // 同轮内仍传对方全文:挑战者必须能逐条引用原文(否则钢人化复述无从谈起)。
-  const cOut = await driveResidentTurn(pair.challenger, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
+  const cRes = await driveResidentTurnWithMeta(pair.challenger, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
     (p) => { session.streaming.challenger = { round: next, kind: p.kind, text: p.text } })
+  const cOut = cRes.text
   delete session.streaming.challenger
   pushEntry(session, 'challenger', next, cOut)
   live?.onSide?.('challenger', cOut)
   session.round = next
+  ;(session as any)._lastParseMeta = { builder: bRes.meta, challenger: cRes.meta }
   return { round: next, builderOut: bOut, challengerOut: cOut, builderRelayChars: brief.briefChars }
 }
 
@@ -2018,18 +2028,21 @@ export async function stepRoundSingle(
   const focus = focusBlockOf(session)
   const agent = line.agent
   live?.onStart?.('builder')
-  const bOut = await driveResidentTurn(agent, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
+  const bRes = await driveResidentTurnWithMeta(agent, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
     (p) => { session.streaming.builder = { round: next, kind: p.kind, text: p.text } })
+  const bOut = bRes.text
   delete session.streaming.builder
   pushEntry(session, 'builder', next, bOut)
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
-  const cOut = await driveResidentTurn(agent, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
+  const cRes = await driveResidentTurnWithMeta(agent, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
     (p) => { session.streaming.challenger = { round: next, kind: p.kind, text: p.text } })
+  const cOut = cRes.text
   delete session.streaming.challenger
   pushEntry(session, 'challenger', next, cOut)
   live?.onSide?.('challenger', cOut)
   session.round = next
+  ;(session as any)._lastParseMeta = { builder: bRes.meta, challenger: cRes.meta }
   return { round: next, builderOut: bOut, challengerOut: cOut, builderRelayChars: brief.briefChars }
 }
 
@@ -2044,16 +2057,14 @@ export function recordRoundAndJudge(
   challengerOut: string,
   builderRelayChars = 0,
   exists?: (p: string) => boolean,
-): 'convergence' | 'saturation' | null {
+): StopReason | null {
   const prevCombined = round === 1
     ? [lastBy(session, 'builder', 0), lastBy(session, 'challenger', 0)].join('\n\n')
     : [lastBy(session, 'builder', round - 1), lastBy(session, 'challenger', round - 1)].join('\n\n')
   const record = toDebateRound(round, builderOut, challengerOut, prevCombined, builderRelayChars, exists, (session as any)._lastParseMeta)
   ;(session as any)._lastParseMeta = undefined
   session.rounds.push(record)
-  if (roundConverged(record)) return 'convergence'
-  if (isSaturated(session.rounds)) return 'saturation'
-  return null
+  return evaluateStopDecision(session.rounds, session.config.maxRounds)
 }
 
 /** 取某角色某轮的最后输出。 */

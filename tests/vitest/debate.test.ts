@@ -702,10 +702,13 @@ describe('resident relay', () => {
     s.transcript.push({ seq: 1, role: 'builder', round: 0, text: '开题立场 A' })
     s.transcript.push({ seq: 2, role: 'challenger', round: 0, text: '开题挑战 B' })
     const v = recordRoundAndJudge(s, 1, 'agree=true\nanswer=上 K8s', 'agree=true\nanswer=上K8s。', 800)
-    expect(v).toBe('convergence')
+    // S29: 首轮一致只能 framework_aligned，不算收敛
+    expect(v).toBe('framework_aligned')
     expect(s.rounds.length).toBe(1)
     expect(s.rounds[0].builderRelayChars).toBe(800)
     expect(s.rounds[0].builderAgree).toBe(true)
+    const v2 = recordRoundAndJudge(s, 2, 'agree=true\nanswer=上 K8s', 'agree=true\nanswer=上K8s。', 300)
+    expect(v2).toBe('convergence')
   })
   it('判定同源:显式无新增 → 饱和(不再跑满)', () => {
     const s = makeSession()
