@@ -313,17 +313,18 @@ export function renderReport(i: ReportInput): string {
   if (i.rounds.length === 0) {
     lines.push('_(没有交锋记录)_', '')
   } else {
-    lines.push('| 轮 | 建构 agree | 挑战 agree | 新增 | 未决 | 引用命中 | 建构答案 | 挑战答案 |')
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
+    lines.push('| 轮 | 建构 agree | 挑战 agree | 新增 | 未决 | 引用命中 | 审计 | 建构答案 | 挑战答案 |')
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
     for (const r of i.rounds) {
       const pend = r.pendingItems === null ? '—' : String(r.pendingItems.length)
       const hit = r.quoteAudit?.hitRate === null || r.quoteAudit?.hitRate === undefined
         ? '—'
         : `${r.quoteAudit.quotedLines}/${r.quoteAudit.quotableLines}(${Math.round(r.quoteAudit.hitRate * 100)}%)`
-      lines.push(`| R${r.round} | ${r.builderAgree ? '✅' : '—'} | ${r.challengerAgree ? '✅' : '—'} | ${r.hasNewInfo ? '有' : '无'} | ${pend} | ${hit} | ${cell(r.builderAnswer)} | ${cell(r.challengerAnswer)} |`)
+      const audit = r.metrics?.blockedByAudit ? `blocked:${(r.metrics.reasons ?? []).join('+')}` : (r.metrics ? 'ok' : '—')
+      lines.push(`| R${r.round} | ${r.builderAgree ? '✅' : '—'} | ${r.challengerAgree ? '✅' : '—'} | ${r.hasNewInfo ? '有' : '无'} | ${pend} | ${hit} | ${cell(audit)} | ${cell(r.builderAnswer)} | ${cell(r.challengerAnswer)} |`)
     }
     lines.push('')
-    lines.push(`> 未决 = 挑战者自报的未决条件条数(焦点账本);引用命中 = 挑战者引用建构者原文的片段命中率(ADR-0014/0017)。`, '')
+    lines.push(`> 未决 = 挑战者自报的未决条件条数(焦点账本);引用命中 = 挑战者引用建构者原文的片段命中率(ADR-0014/0017);审计=S30 指标门(幻觉指针/低引用命中等)。`, '')
   }
 
   // 未覆盖:一致达成时仍存活的缺口(只说事实,不拦停机;没给 gapSpans 就不写,不猜)。
