@@ -105,3 +105,42 @@ export function clampStoredHeight(h: number | null, top: number, vh: number): nu
 export function clampStoredWidth(w: number | null, vw: number): number | null {
   return w == null ? null : clampDialogWidth(w, vw)
 }
+
+/** 最小化胶囊位置 localStorage key。 */
+export const MINI_POS_KEY = 'dshe.miniPos.v1'
+
+export interface MiniPos { x: number; y: number }
+
+/** 读最小化胶囊位置:无存储/非法值/无 window 一律 null(回落默认右下角)。 */
+export function loadMiniPos(key = MINI_POS_KEY): MiniPos | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null
+    const raw = window.localStorage.getItem(key)
+    if (raw == null || raw === '') return null
+    const v = JSON.parse(raw)
+    if (!v || typeof v.x !== 'number' || typeof v.y !== 'number') return null
+    if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) return null
+    return { x: v.x, y: v.y }
+  } catch {
+    return null
+  }
+}
+
+/** 写最小化胶囊位置:null 清除(恢复默认);存储不可用时静默忽略。 */
+export function saveMiniPos(pos: MiniPos | null, key = MINI_POS_KEY): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    if (pos == null) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }))
+  } catch {
+    /* 存储不可用时忽略,默认位置兜底 */
+  }
+}
+
+/** 渲染时钳制已存的胶囊位置,避免视口变化后溢出。 */
+export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: number, h: number): MiniPos | null {
+  if (pos == null) return null
+  const x = Math.min(Math.max(0, pos.x), Math.max(0, vw - w))
+  const y = Math.min(Math.max(0, pos.y), Math.max(0, vh - h))
+  return { x, y }
+}

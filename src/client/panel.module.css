@@ -763,13 +763,18 @@
   border: 1px solid var(--dsw-alias-border-inverted, rgba(128,128,128,.28));
   color: var(--dsw-alias-label-primary, #e8e8e8);
   box-shadow: var(--dsw-alias-shadow-lv3, 0 12px 40px rgba(0, 0, 0, 0.18));
-  cursor: pointer;
+  cursor: grab;
   font-size: 13px;
   z-index: 60;
   max-width: 40vw;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  touch-action: none;
+  user-select: none;
+}
+.dshe-mini:active {
+  cursor: grabbing;
 }
 .dshe-mini:hover {
   border-color: var(--dsw-alias-state-business-primary, #4176e6);

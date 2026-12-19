@@ -32,6 +32,7 @@ import {
   DIALOG_DEFAULT_H, DIALOG_DEFAULT_W,
   clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth,
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
+  loadMiniPos, saveMiniPos, clampMiniPos,
 } from './dialogLayout'
 
 const C = (k: string): string => styles[k] ?? k
@@ -449,6 +450,10 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 手动尺寸:localStorage 持久化,双击拉手恢复默认。
   const [manualH, setManualH] = useState<number | null>(() => loadManualHeight())
   const [manualW, setManualW] = useState<number | null>(() => loadManualWidth())
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(() => loadMiniPos())
+  const miniDragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number; moved: boolean } | null>(null)
+  const miniMovedRef = useRef(false)
+  useEffect(() => { saveMiniPos(miniPos) }, [miniPos])
   const timer = useRef<number | null>(null)
   const toggleFullscreen = (): void => {
     if (!fullscreen) {
@@ -795,12 +800,52 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 占位态(ADR-0027)也露半句:真跑验证第 2 步不用展开面板就能看"已起/未拉起"。
   if (minimized) {
     const miniLabel = status === 'running' ? tr('minimized.running') : status === 'done' ? tr('minimized.done') : tr(`st.${status}`)
-    // 胶囊本体只留状态词(右下角 fixed,多一个字都可能盖住发送/停止按钮)。
-    // 占位态 + 版本号一律只进 title(悬停可见):running 时 title 形如"辩论进行中 · 占位中 · v0.14.1"。
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
     const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
+    const onMiniPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const left = miniPos ? miniPos.x : rect.left
+      const top = miniPos ? miniPos.y : rect.top
+      miniMovedRef.current = false
+      miniDragRef.current = { startX: e.clientX, startY: e.clientY, startLeft: left, startTop: top, moved: false }
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    const onMiniPointerMove = (e: React.PointerEvent<HTMLButtonElement>): void => {
+      const d = miniDragRef.current
+      if (!d) return
+      const dx = e.clientX - d.startX
+      const dy = e.clientY - d.startY
+      if (!d.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) { d.moved = true; miniMovedRef.current = true }
+      if (!d.moved) return
+      const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
+      const vh = typeof window === 'undefined' ? 800 : window.innerHeight
+      const rect = e.currentTarget.getBoundingClientRect()
+      let left = d.startLeft + dx
+      let top = d.startTop + dy
+      left = Math.min(Math.max(0, left), Math.max(0, vw - rect.width))
+      top = Math.min(Math.max(0, top), Math.max(0, vh - rect.height))
+      setMiniPos({ x: left, y: top })
+    }
+    const onMiniPointerUp = (e: React.PointerEvent<HTMLButtonElement>): void => {
+      const d = miniDragRef.current
+      miniDragRef.current = null
+      // position persisted by effect below
+      try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    const miniStyle: React.CSSProperties = miniPos
+      ? { left: miniPos.x, top: miniPos.y, right: 'auto', bottom: 'auto' }
+      : {}
     return (
-      <button className={C('dshe-mini')} onClick={() => setMinimized(false)} title={miniTitle} aria-label={tr('btn.restore')}>
+      <button
+        className={C('dshe-mini')}
+        style={miniStyle}
+        onClick={() => { if (miniMovedRef.current) { miniMovedRef.current = false; return } setMinimized(false) }}
+        onPointerDown={onMiniPointerDown}
+        onPointerMove={onMiniPointerMove}
+        onPointerUp={onMiniPointerUp}
+        title={miniTitle}
+        aria-label={tr('btn.restore')}
+      >
         <span className={C(status === 'running' ? 'dot-live' : 'dot-done')} />
         <span>⚔ {miniLabel}</span>
       </button>
