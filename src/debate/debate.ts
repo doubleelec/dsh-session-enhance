@@ -1059,8 +1059,28 @@ export function isSaturated(rounds: DebateRound[]): boolean {
   return isTopicLoop(rounds)
 }
 
+export function evaluateStopDecision(rounds: DebateRound[], maxRounds: number): StopReason | null {
+  const last = rounds[rounds.length - 1]
+  if (!last) return null
+  const agreed = roundConverged(last)
+  if (rounds.length < 2) {
+    // S29: first round may align but must not be reported as converged.
+    if (agreed) return 'framework_aligned'
+    return isSaturated(rounds) ? 'saturation' : null
+  }
+  if (agreed) return 'convergence'
+  if (isSaturated(rounds)) return 'saturation'
+  if (rounds.length >= maxRounds) return 'maxRounds'
+  return null
+}
+
 /** 辩论单状态机。 */
 export type DebateStatus = 'idle' | 'running' | 'done' | 'failed' | 'stopped'
+export type StopReason = 'convergence' | 'saturation' | 'maxRounds' | 'manual' | 'framework_aligned' | 'evidence_insufficient'
+
+export function normalizeStopReason(v: unknown): StopReason | null {
+  return v === 'convergence' || v === 'saturation' || v === 'maxRounds' || v === 'manual' || v === 'framework_aligned' || v === 'evidence_insufficient' ? v : null
+}
 
 /** 辩论配置(v0.2:只留三模型+轮数,问题/题型/lens/背景全自动)。 */
 export interface DebateConfig {

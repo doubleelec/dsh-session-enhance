@@ -10,7 +10,8 @@
  *
  * 这里只放纯函数:文件名推导、渲染、记录形状校验。IO 与生命周期在 index.ts。
  */
-import type { DebateConfig, DebateMap, DebateRound, DebateStatus, GapSpan, TranscriptEntry } from './debate'
+import type { DebateConfig, DebateMap, DebateRound, DebateStatus, GapSpan, StopReason, TranscriptEntry } from './debate'
+import { normalizeStopReason } from './debate'
 
 /** 记录格式版本:不兼容变更才 +1(必填新增/改名/删字段/语义变);可选审计字段(缺即 unknown、只审计不 gate)不 bump,见 ADR-0021。 */
 export const RECORD_VERSION = 1
@@ -41,10 +42,6 @@ const SLUG_STOPWORDS = /我现在想|不要太|根据|这个|一个|更好|还�
  * 清掉的是外壳(以上/继续/辩论…),实质问题(如"管理架构")保留。
  */
 const SLUG_CONTINUATION = /(就|请|那请|那么|那|针对|关于|对于|围绕|围绕着)?(以上|上述|前面|之前|刚才|刚刚|先前)(的|这个问题|这些问题|那个问题|讨论|内容|话题)?(继续|接着|再|重新|新开|另起|深入|展开|细化)?(辩论|辩一轮|辩一下|讨论|聊聊|说说|讲讲|来一轮|一轮|一下)?/gu
-
-/** 停机原因取值域(校验用,顺序即枚举)。 */
-const STOP_REASONS = ['convergence', 'saturation', 'maxRounds', 'manual'] as const
-type StopReason = (typeof STOP_REASONS)[number]
 
 /**
  * 可持久化的一局。
@@ -150,7 +147,7 @@ export function fromRecord(raw: unknown): SessionRecord | null {
   if (config === null) return null
   if (!isObj(config.builder) || !isObj(config.challenger)) return null
   const status = str(raw.status, 'stopped') as DebateStatus
-  const stop = str(raw.stopReason)
+  const stop = normalizeStopReason(raw.stopReason)
   return {
     v,
     id,
@@ -167,7 +164,7 @@ export function fromRecord(raw: unknown): SessionRecord | null {
     mirrorCount: num(raw.mirrorCount, 0),
     mirrorError: typeof raw.mirrorError === 'string' ? raw.mirrorError : null,
     parentSid: typeof raw.parentSid === 'string' ? raw.parentSid : null,
-    stopReason: (STOP_REASONS as readonly string[]).includes(stop) ? (stop as StopReason) : null,
+    stopReason: stop,
     rounds: arr<DebateRound>(raw.rounds),
     mode: str(raw.mode) === 'resident' ? 'resident' : str(raw.mode) === 'single' ? 'single' : 'oneShot',
     residentError: typeof raw.residentError === 'string' ? raw.residentError : null,

@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
-import type { DebateConfig, DebateMap, DebateRound, DebateStatus, TranscriptEntry } from './debate/debate'
+import type { DebateConfig, DebateMap, DebateRound, DebateStatus, StopReason, TranscriptEntry } from './debate/debate'
 import type { AgentsLike, ParentAgent, ResidentAgent, ResidentPair, TextContentBlock, AgentPresetsLike, ResidentSetupCtx, SubagentsLike } from './host/types'
 export type { AgentsLike, ParentAgent, ResidentAgent, ResidentPair, TextContentBlock, AgentPresetsLike, ResidentSetupCtx, SubagentsLike } from './host/types'
 import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, textOf, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
@@ -159,7 +159,7 @@ export function holdReturnTextOf(session: {
   status: DebateStatus
   config?: { auto?: { question?: string } | null }
   rounds?: Array<{ round: number; builderAgree: boolean; challengerAgree: boolean; builderAnswer: string; challengerAnswer: string }>
-  stopReason?: string | null
+  stopReason?: StopReason | null
   decisionSummary?: string | null
 }): string {
   const q = session.config?.auto?.question
@@ -178,7 +178,7 @@ export function holdReturnTextOf(session: {
   const verdict = typeof session.decisionSummary === 'string' && session.decisionSummary.trim() !== ''
     ? session.decisionSummary.trim().split('\n').slice(0, 12).join('\n')
     : (tail.length > 0 ? tail[tail.length - 1]!.builderAnswer.trim() || tail[tail.length - 1]!.challengerAnswer.trim() : '')
-  const stopWord = session.stopReason === 'convergence' ? '共识收敛' : session.stopReason === 'saturation' ? '覆盖饱和' : session.stopReason === 'maxRounds' ? '跑满轮次' : session.stopReason === 'manual' ? '手动提前制图' : null
+  const stopWord = session.stopReason === 'convergence' ? '共识收敛' : session.stopReason === 'saturation' ? '覆盖饱和' : session.stopReason === 'maxRounds' ? '跑满轮次' : session.stopReason === 'manual' ? '手动提前制图' : session.stopReason === 'framework_aligned' ? '框架一致(待验证)' : session.stopReason === 'evidence_insufficient' ? '证据不足' : null
   return [
     `辩论已结束${what}${stopWord ? `(${stopWord})` : ''}。轮次小结:`,
     head + (lines.length > 0 ? lines.join('\n') : '(无交锋轮,见面板 transcript)'),
@@ -244,8 +244,8 @@ interface DebateSession {
   mirrorError: string | null
   /** 实际使用的 parent 会话 id(面板传来的 sid 或兜底选的活体会话,自建 parent 时为 null)。 */
   parentSid: string | null
-  /** 停机原因(convergence=共识,saturation=饱和,maxRounds=跑满,manual=手动跳制图;null=未停)。 */
-  stopReason: 'convergence' | 'saturation' | 'maxRounds' | 'manual' | null
+  /** 停机原因(null=未停)。 */
+  stopReason: StopReason | null
   /** 每轮判定的解析输入(agree/answer/hasNewInfo)——停机理由可审计,不只给结论(ADR-0014)。 */
   rounds: DebateRound[]
   /** 实际驱动方式(single=单线分叉交替,resident=常驻交棒,oneShot=一次性起辩回退)。 */
@@ -710,11 +710,13 @@ export function stopReasonText(session: DebateSession): string {
       ? `压线共识(第 ${n} 轮一致,但上限就是 ${session.config.maxRounds} 轮:谈满了才收,不是提前收敛)`
       : `共识收敛(第 ${n} 轮双方 agree 同一答案)`
   }
+  if (r === 'framework_aligned') return `框架一致(第 ${n} 轮双方 agree 同一答案,但未过最小轮次/门控,待验证)`
   if (r === 'saturation') {
     return (session.rounds[n - 1]?.pendingItems?.length ?? 0) > 0
       ? `焦点停滞(第 ${n} 轮起未决清单连续两轮没变)`
       : `覆盖饱和(第 ${n} 轮无新增视角/缺口/状态变化)`
   }
+  if (r === 'evidence_insufficient') return `证据不足(第 ${n} 轮审计/证据门未过,停止继续辩论)`
   if (r === 'maxRounds') return `跑满上限(${session.config.maxRounds} 轮)`
   return `手动跳制图(第 ${n} 轮后)`
 }
@@ -2044,7 +2046,8 @@ export function recordRoundAndJudge(
   const prevCombined = round === 1
     ? [lastBy(session, 'builder', 0), lastBy(session, 'challenger', 0)].join('\n\n')
     : [lastBy(session, 'builder', round - 1), lastBy(session, 'challenger', round - 1)].join('\n\n')
-  const record = toDebateRound(round, builderOut, challengerOut, prevCombined, builderRelayChars, exists)
+  const record = toDebateRound(round, builderOut, challengerOut, prevCombined, builderRelayChars, exists, (session as any)._lastParseMeta)
+  ;(session as any)._lastParseMeta = undefined
   session.rounds.push(record)
   if (roundConverged(record)) return 'convergence'
   if (isSaturated(session.rounds)) return 'saturation'
@@ -2087,14 +2090,17 @@ export async function stepRound(
   // v4 焦点账本:上一轮挑战者的未决清单原样带进本轮,只谈这些。
   const focus = focusBlockOf(session)
   live?.onStart?.('builder')
-  const bOut = await askSubagent(subagents, parent, session.id, 'builder', buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), cfg.builder, signal)
+  const bRes = await askSubagentWithRepair(subagents, parent, session.id, 'builder', buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), cfg.builder, signal)
+  const bOut = bRes.text
   pushEntry(session, 'builder', next, bOut)
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
-  const cOut = await askSubagent(subagents, parent, session.id, 'challenger', buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), cfg.challenger, signal)
+  const cRes = await askSubagentWithRepair(subagents, parent, session.id, 'challenger', buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), cfg.challenger, signal)
+  const cOut = cRes.text
   pushEntry(session, 'challenger', next, cOut)
   live?.onSide?.('challenger', cOut)
   session.round = next
+  ;(session as any)._lastParseMeta = { builder: bRes.meta, challenger: cRes.meta }
   return { round: next, builderOut: bOut, challengerOut: cOut, builderRelayChars: brief.briefChars }
 }
 

@@ -114,11 +114,6 @@ export function turnVerdict(idleMs: number, totalMs: number): 'ok' | 'stalled' |
   return 'ok'
 }
 
-export interface AskSubagentRepairResult {
-  text: string
-  meta: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] }
-}
-
 /** 起一次 one-shot 子 agent 并取文本(单步超时 + 实报原因)。 */
 export async function askSubagent(
   subagents: SubagentsLike,
@@ -129,7 +124,21 @@ export async function askSubagent(
   route: { provider: string; model: string },
   signal: AbortSignal,
 ): Promise<string> {
-  return (await askSubagentWithRepair(subagents, parent, sessionId, role, prompt, route, signal)).text
+  const text = await askSubagentOnce(subagents, parent, sessionId, role, prompt, route, signal)
+  if (role === 'synthesizer') return text
+  const parsed = parseRoundControl(text, role, 0)
+  if (!needsControlRepair(parsed)) return text
+  try {
+    const repaired = await askSubagentOnce(subagents, parent, sessionId, role, buildControlRepairPrompt(text, parsed.meta.errors), route, signal)
+    return repaired
+  } catch {
+    return text
+  }
+}
+
+export interface AskSubagentRepairResult {
+  text: string
+  meta: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] }
 }
 
 /** Ask + one repair retry for malformed/missing structured control (ADR-0040, S28). */
