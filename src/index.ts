@@ -24,7 +24,7 @@ import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, v
 export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
 import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
-import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision } from './debate/debate'
+import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage } from './debate/debate'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -739,6 +739,7 @@ async function writeReport(session: DebateSession): Promise<string | null> {
     const auto = session.config.auto
     const rel = reportRelPath(session.createdAt, auto?.question ?? '', session.id)
     const abs = path.join(cwd, rel)
+    const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
     const text = renderReport({
       id: session.id,
       question: auto?.question ?? '',
@@ -757,6 +758,8 @@ async function writeReport(session: DebateSession): Promise<string | null> {
       transcript: session.transcript,
       generator: `dsh-session-enhance v${BUILD_VERSION}`,
       stopText: stopReasonText(session),
+      stage: computeDebateStage(session.rounds, session.status),
+      unmetGates: gates.unmet,
       gapSpans: gapSpansOf(session),
     })
     // 目录可能还不存在(targetCwd 建单时只校验过存在性,.debate 未必有)。

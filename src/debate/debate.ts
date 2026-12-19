@@ -1102,7 +1102,7 @@ export function computeDebateStage(rounds: DebateRound[], status: DebateStatus):
   }
   if (rounds.length === 0) return 'framing'
   const last = rounds[rounds.length - 1]
-  const hasEvidence = [last.builderControl, last.challengerControl].some(c => (c?.claims.length ?? 0) > 0 || (c?.evidence_refs.length ?? 0) > 0)
+  const hasEvidence = [last.builderControl, last.challengerControl].some(c => (c?.claims.length ?? 0) > 0 || (c?.evidence.length ?? 0) > 0)
   if (roundConverged(last)) return 'convergence_check'
   if (hasEvidence) return 'evidence'
   return 'dispute'

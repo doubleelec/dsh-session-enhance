@@ -267,6 +267,9 @@ export interface ReportInput {
   generator: string
   /** 面板/对话区里那个停机原因的人话文本(与面板同一份口径)。 */
   stopText: string
+  /** S29: 当前阶段/门控诊断(可选,旧调用不传)。 */
+  stage?: string | null
+  unmetGates?: string[]
   /** 缺口年龄(调用方用 parseGaps 逐轮抽 + gapAge 算);缺了就不写"未覆盖"节,不猜。 */
   gapSpans?: GapSpan[]
 }
@@ -294,6 +297,8 @@ export function renderReport(i: ReportInput): string {
   lines.push(`| 起止 | ${cell(stamp(i.createdAt))} → ${cell(stamp(i.finishedAt))}(${cell(duration(i.finishedAt - i.createdAt))}) |`)
   lines.push(`| 状态 | ${cell(i.status)}${i.error ? ` · 错误:${cell(i.error)}` : ''} |`)
   lines.push(`| 停机 | ${cell(i.stopText)} |`)
+  if (i.stage) lines.push(`| 阶段 | ${cell(i.stage)} |`)
+  if (i.unmetGates && i.unmetGates.length > 0) lines.push(`| 未满足门控 | ${cell(i.unmetGates.join(', '))} |`)
   lines.push(`| 交锋 | ${i.rounds.length} 轮(上限 ${i.maxRounds}) |`)
   lines.push(`| 全文 | ${i.transcript.length} 段 · ${totalChars.toLocaleString('en-US')} 字 |`)
   lines.push(`| 生成 | ${cell(i.generator)} · ${cell(stamp(i.finishedAt))} |`, '')
