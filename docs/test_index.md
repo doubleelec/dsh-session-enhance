@@ -85,3 +85,4 @@ One row per file (each file's cases are the gate). Run: `npm run test:sandbox`.
 2. **Reference format:** `<file>.py::<function>` for bound rows (matches `test_ref`); `<file>.test.ts` for behavior rows.
 3. **Never delete a row to silence the guard.** If its test is gone, the rule it enforced is gone too — remove the rule explicitly (TOML entry + row together) or restore the test.
 4. **Use this table to audit coverage** before adding a new invariant: a rule whose red line has no row here (and no `test_ref`) is documentation-only, not governance.
+
