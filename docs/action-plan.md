@@ -1,6 +1,6 @@
 # dsh-session-enhance Action Plan
 
-> Resume point: Wave 6 - in flight: none - blocked: none
+> Resume point: Wave 7 - in flight: S28 - blocked: none
 > S21 落定——`architecture.md` 正名为全工程唯一架构（双功能：辩论 §4.4a + 任务 §4.4b）；`debate-design.md` 收敛为辩论 v0.1 冻结草稿；CONTEXT 补多仓任务五词；README 重写双功能。
 > v0.14.0 全量更名（`dsh-debate` → `dsh-session-enhance`，不兼容旧路由/KV/报告路径）+ 去模型工具（人工操作插件，不再注册旧 `debate_*`/`task_*` 工具名）。
 > S20 落定：测试单目录 + 占位换活门 + 文档补齐，双绿 + ALL CLEAR。
@@ -10,6 +10,7 @@
 > 重启前面板徽标显示 `v?` + 告警（旧宿主没有 `/api/version`，实测 POST 返回 405），这是设计行为不是故障。
 > 重启后徽标应显示 `v0.5.0` 且无告警；随后跑一局真辩论复验两件事：S7（(a) 轮数是否真的下降、(b) 挑战者是否守约输出 `待决清单=` 行、(c) 对话区字数与收尾陈述是否可读）与 S9（(d) `<工作区>/docs/session-enhance/` 下是否真出现结论文档、(e) 再重启一次后粘旧 id 是否仍能取到结论与全文）。
 > 沙箱里 `npm test` 起不来（Vite 解析配置 `exec("net use")` → `spawn EPERM`），用 `npm run test:sandbox`：它编译并执行**同一份**测试文件，垫片遇到未实现的 matcher 会抛错而非静默通过。
+> Wave 7（2026-12-19）：通用辩论架构优化（ADR-0040~0042）。顺序固定 S28→S29→S30→S31→S32→S33；先定合约/状态机，再接管线，最后回放评测。
 
 ## Waves
 
@@ -20,12 +21,16 @@
 - **Wave 3 (Focus & legibility)**: 复盘一局真跑 10 轮（10.9 万字、饱和 10/10 误判、对话区灌 10.9 万字、7,015 字地图无决策陈述）后的协议 v4——未决清单焦点账本（`待决清单=` + `pendingStalled`）、新增判定只看「本轮变化」段、篇幅预算（1800 字）、对话区镜像摘要（`chatDigest`）、收尾陈述（制图「决策摘要」+ `buildFallbackSummary` 兜底）+ 面板收尾陈述块（ADR-0017）。退出条件：聚焦/有效/易懂三项各有实测读数支撑，一局跑完对话区直接给出下一步。
 - **Wave 4 (Durability & verification)**: 结论落盘（ADR-0019）——整局记录进 KV 单元 `dsh_session_enhance`、启动恢复、结论文档写 `<工作区>/docs/session-enhance/`、镜像报路径、面板可观测；外加把"从不运行的测试套件"救回来（`npm run test:sandbox`）。退出条件：重启后旧 id 仍能取到结论，且回归有可重复的入口而不是一次性脚本。
 - **Wave 5 (Test merge & doc completion)**: 测试单目录 + 占位换活门 + 文档补齐（S20）——`test/` 并入 `tests/vitest/`，三占位换 10 活门 + 四红线落 TOML，architecture.md 补 4.1/4.2/4.6。退出条件：vitest + pytest 双绿，arch check ALL CLEAR。
+- **Wave 7 (Reliability & control plane)**: 通用辩论架构升级（ADR-0040~0042）。退出条件：结构化轮次合约落地且旧局可回放；停机门控阻断首轮/证据不足假收敛；synth 失败降级产物结构完整；回放评测基线可重复运行。
 
 ## Serial constraints
 
 - Wave 1 在 Wave 0 之后（治理门先绿，seam 才能动）。
 - Wave 2 在 S1 接口冻结之后（交棒载荷形状先定，再做瘦身）。
 - Final Wave 在 Wave 1 + Wave 2 之后（端到端只验稳定的 relay）。
+- Wave 7 在 S27 之后（host/cage/resident 已拆分，便于下沉 stage/judge 而不回涨 index.ts）。
+- S29 依赖 S28（状态机基于结构化 control 字段）；S30 依赖 S28+S29；S31 依赖 S28；S32 依赖 S30+S31；S33 依赖 S28-S32。
+- 交叉任务冻结（ADR-0038）不解冻；Wave 7 仅触达 debate + host + client debate 展示，不扩 task 路由/菜单。
 
 ## Backlog from live runs (辩手自己挖出来的真缺口)
 
@@ -90,3 +95,9 @@ pm run test:sandbox,含新增 task 22 + 增强 label 1)+ tsc/build 绿 + pytest 
 | S26 | 职责归图映射归表:4.2 换五层职责图(入口/交互/服务/载体/留存，无文件名);4.3 表 Reason 列补职责到目录映射(旧 src/task 记更名);文件名索引留 Elements | done (2026-10-21) | arch check ALL CLEAR + pytest 29 passed/5 skipped + sandbox 229/229 |
 | S27 | host 内聚 P0 摘出(cage+resident):src/host/types.ts + cage.ts + resident.ts + module.toml/HOST-01/02 + tests/src/host/ 镜像;index 只留路由表 + 重导出(旧面兼容);debate.test.ts 直连 src/host/*;SYM-01 + allowlist 门同步;文档同步(4.2/4.3/test_index) | done (2026-10-21) | arch check ALL CLEAR + pytest 15 passed + sandbox 229/229 + build 208.37kB |
 | S25 | Context 收成单总图:删 debate/task 分图(功能区分在内部，黑盒不分图);Elements 指向 4.4a/4.4b 时序;Logical 保持单整体图;Task 子图目录名同步 cross_tasks | done (2026-10-21) | arch check ALL CLEAR + pytest 29 passed/5 skipped + sandbox 229/229 |
+| S28 | 结构化轮次产物合约 + schema 修复重试（ADR-0040）：定义 round control/render schema_version；解析失败一次 repair；旧局兼容回放 | in-progress | vitest 合约/repair/兼容回放用例绿；旧 debate 记录可读 |
+| S29 | 门控停机状态机（ADR-0041）：阶段推进 + min_rounds + 停机类型细分；收敛/饱和/证据不足门 | pending | 单测覆盖首轮假收敛/证据不足/框架收敛；状态与 UI 文案一致 |
+| S30 | 审计接入控制：引用/指针/缺段/未决关闭率进入 judge，触发补证子轮 | pending | 低命中/幻觉指针不再收敛；补证分支可审计 |
+| S31 | stage 管线解耦 + synthesizer repair/结构化降级（ADR-0042） | pending | single/resident/oneShot 共用 stage 契约；synth 故障产物结构完整 |
+| S32 | 错误分级与可观测：retriable/degradable/fatal + stage/error_code/attempt 落盘与 UI 动作 | pending | 注入故障可定位；无原始 undefined 穿透 |
+| S33 | 回放评测基线：黄金集 + 指标（收敛轮次/未决关闭率/引用命中率/幻觉指针率/可执行率） | pending | 固定基线可重复运行；prompt/规则改动有回归报告 |

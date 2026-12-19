@@ -2,6 +2,7 @@
 
 > Provenance: `arch` retrofit on a brownfield DSH native plugin (2026-09-30);
 > 跨仓任务并入见 ADR-0025（2026-10-20），单线分叉见 ADR-0024；v0.14.0 全量更名 + 去模型工具（人工操作插件，`contributes.tools` 为空）。
+> Wave 7 规划（2026-12-19，`arch reconcile`）：按“通用架构优化 6 层”纳入结构化产物合约、门控停机状态机、judge/verifier + repair 管线与回放评测（ADR-0040~0042）；本节记录目标态，代码以 action-plan Wave 7 为准。
 > Zero-invention: every statement traces to `GLOSSARY.md`, `docs/adr/0001~0029`, or the code in `src/`.
 > Split record (S28, 2026-10-22): 本文件退为全工程总览入口；debate 详述见
 > `docs/architecture-debate.md`，cross-tasks 详述见 `docs/architecture-cross-tasks.md`。
@@ -44,6 +45,8 @@
 - **QAS-5 接管可见**: 辩论期间发起会话空闲可说话（host 后台直驱，不占 turn）；忙闲每轮采样可见、一键双停停两边、打断点在实录可指（ADR-0023）。详见 debate 篇 §3。
 - **QAS-6 单线零污染**: 默认单线分叉跑在 fork 子会话里（种子继承发起会话上下文，主会话只收转述+摘要）；辩论结束分叉扫掉，只留结论文档（ADR-0024）。详见 debate 篇 §3。
 - **QAS-7 任务先审后发**: scan 先看清结构（repo/part/external/unknown 分组）；打开面板自动扫并推荐（cwd 默认、AI 按任务描述推荐涉及仓 + 理由展示，判不出回空选 + 提示手勾），用户审核勾选后再 build；build 写材料目录后直接进预览——逐仓列出"仓→cwd→provider/model"，确认才拉起（确认即签发，`skipIssuedCheck` 直发，directive 照常写盘留痕）；stop 能 abort 未完成的拉起（已冒出的会话不回收，人去会话列表跟进）。详见 cross-tasks 篇 §3。
+- **QAS-8 可控收敛（Wave 7 目标，ADR-0041）**: `min_rounds` 前不得收敛；`converged` 必须同时满足 agree+答案一致+高优先级未决清零+证据/审计门过线+连续一轮无实质新增；否则标 `framework_aligned`/`evidence_insufficient`/`saturated`/`budget_exhausted`/`manual_stop`，不得把“口头让步”报成共识收敛。
+- **QAS-9 结构可验证（Wave 7 目标，ADR-0040/0042）**: 轮次 control 产物经 schema 校验；失败一次 repair 重试；synthesizer 失败先 repair 再降级为结构完整 fallback（结论/分歧/缺口/下一步齐全），错误分级落盘并给下一步动作。
 
 ## 4. Viewpoints and Views
 
@@ -209,6 +212,9 @@ flowchart TD
 - [ADR-0031](adr/0031-task-panel-controls-and-defaults.md): 任务面板控件与缺省——去"重新扫描"/"重新推荐"（父目录、描述失焦即重算）、加"取消"、勾选区只列真仓（unknown/external 收进一行忽略提示）、去"默认 .tasks"按钮（scan 直接填）、provider/model 改下拉（新增只读路由 `task/models`，取不到退化为手输）、模板内建（`DEFAULT_DIRECTIVE_TEMPLATE`/`DEFAULT_TO_TEMPLATE`，消灭父目录找模板的 ENOENT；WIRE-01 9→10 条）。
 - [ADR-0032](adr/0032-no-silent-degradation.md): 能力缺失是缺陷不是退化理由——`llm` 是宿主 Context 服务（`listProviders`/`listModels`），取不到即接线缺陷，`task/models` 回 `ok:false` 让面板报错而不是退化为手输；适配器不广告模型（合法能力差异）收进 `providerErrors` 点名，只有该情形才允许手填 model id。以"以防万一"为由的静默兜底一律按缺陷处理。
 - [ADR-0033](adr/0033-slug-from-ai-and-task-dir.md): slug 由 AI 拟（`{"slug":"cleanup-tmp"}`，2-3 词、≤20 字符，`sanitizeTaskSlug` 归一，词表启发仅作兜底），任务根目录缺省改 `<父目录>/.cross-tasks` 并显示完整任务目录预览，模板目录降级进"高级"并解释其用途，建任务与取消两键等权。
+- [ADR-0040](adr/0040-structured-round-contract.md): 结构化轮次产物合约 + schema 修复重试（control 真源，Markdown 投影）——Wave 7 目标态。
+- [ADR-0041](adr/0041-staged-stop-and-gated-convergence.md): 分阶段停机与门控收敛（`min_rounds`、框架收敛待验证、审计接入控制）——Wave 7 目标态。
+- [ADR-0042](adr/0042-judge-verifier-and-repair-pipeline.md): stage 管线解耦 + 规则优先 judge/可选 verifier + 结构化降级/错误分级——Wave 7 目标态。
 
 ## 6. Constraints and Risks
 

@@ -6,6 +6,7 @@
 > Zero-invention: every statement traces to `GLOSSARY.md`, `docs/adr/0001~0024`,
 > or the code in `src/debate/`, `src/host/`, `src/index.ts` (deliberation part),
 > `src/client` (debate half) and `src/version.ts`.
+> Wave 7 规划（2026-12-19）：本文件补充目标态契约（ADR-0040~0042）；现行行为仍以 v8 文本协议 + host 直驱为基线，实现按 action-plan S28-S33 迁移。
 > Naming: debate code lives in `src/debate/` (`debate.ts`/`lenses.ts`/`persist.ts`),
 > host internals in `src/host/` (`cage.ts`/`resident.ts`/`types.ts`), wiring in `src/index.ts`.
 
@@ -283,6 +284,14 @@ sequenceDiagram
   再 abort 后台；`parentBusy` 每轮边界采样 `parent.status`，面板显示忙闲。
 - **前台占位（ADR-0027，主路径）**：`POST start` 建单后 host 对 parent `followup()` 拉起占位 turn（idle 起 driver，running 只排队）；模型在该 turn 内调唯一阻塞式 hold 工具，`execute` 内 `await` 辩论 settlement（done/failed/stopped 任一即 return）。turn 活着即心跳（蓝字 + 停止按钮），秒级进度走 `mirror` + `progress` 轮询旁路。双向收尾：用户点停 → tool abort → abort `controllers` 后台；后台 settlement → `parent.cancel` 收占位 turn 再 `followup`/mirror 终局。
 
+### 4.4.1 Planned Wave 7 Stage Contract (ADR-0040~0042)
+
+- **Stage 管线（目标态）**：`resolve -> frame -> argue(i) -> judge -> (evidence|repair|argue|synth|stop) -> publish`。`index.ts` 只编排副作用；判定/修复/降级下沉为纯函数 stage。
+- **结构化 control 真源**：每轮输出 `schema_version + control + render`；control 含 framing、answer/agree、claim/pending/evidence/concession（带稳定 id）、审计字段；Markdown 由 control 投影。schema 失败触发一次 repair 重试。
+- **门控收敛**：`min_rounds>=2`；`converged` 需 agree+答案一致+高优先级 pending 清零+证据/审计门过线+连续一轮无实质新增；否则 `framework_aligned` / `evidence_insufficient` / `saturated` / `budget_exhausted` / `manual_stop`。
+- **审计接入控制**：引用命中率/可核验出处率/幻觉指针率/缺段率/未决关闭率作为 judge 输入；不过线走补证或证据不足停机，不再仅展示。
+- **降级规则**：synthesizer 失败 repair 一次，再产出结构完整 fallback（结论类型/分歧/缺口/下一步齐全，缺失显式 `unknown/缺失`，无重复标题）；错误分级 `retriable|degradable|fatal` 落盘。
+
 ### 4.5 Deployment View
 
 - **Purpose**: 单包双 bundle，dev 联调用 3090；辩论与任务同一包发布，无独立发版节拍。
@@ -330,6 +339,9 @@ sequenceDiagram
 - [ADR-0027](adr/0027-foreground-placeholder.md): 前台占位 turn——唯一阻塞式 hold 工具 + 双向收尾（S28 修订为 hold 例外）。
 - [ADR-0034](adr/0034-oneshot-startactivation.md): one-shot 改走 `startActivation`——宿主 seam
   换代（`subagents.start` 已移除），`toolFilter` 无处可挂，笼只留常驻线，one-shot 满血直调。
+- [ADR-0040](adr/0040-structured-round-contract.md): 结构化轮次产物合约 + schema 修复重试。
+- [ADR-0041](adr/0041-staged-stop-and-gated-convergence.md): 分阶段停机与门控收敛。
+- [ADR-0042](adr/0042-judge-verifier-and-repair-pipeline.md): stage 管线解耦 + judge/verifier + 结构化降级。
 
 ## 6. Constraints and Risks
 
