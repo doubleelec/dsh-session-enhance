@@ -1066,12 +1066,18 @@ export function evaluateStopDecision(rounds: DebateRound[], maxRounds: number): 
   const last = rounds[rounds.length - 1]
   if (!last) return null
   const agreed = roundConverged(last)
+  const gates = evaluateStopGates(rounds, maxRounds)
   if (rounds.length < 2) {
     // S29: first round may align but must not be reported as converged.
     if (agreed) return 'framework_aligned'
     return isSaturated(rounds) ? 'saturation' : null
   }
-  if (agreed) return 'convergence'
+  if (agreed) {
+    // S29 convergence gate: min rounds + answers aligned + no high-priority pending.
+    // no-material-change/audit thresholds are enforced progressively (S30 adds audit gates).
+    if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared) return 'convergence'
+    return 'framework_aligned'
+  }
   if (isSaturated(rounds)) return 'saturation'
   if (rounds.length >= maxRounds) return 'maxRounds'
   return null
@@ -1082,7 +1088,50 @@ export type DebateStatus = 'idle' | 'running' | 'done' | 'failed' | 'stopped'
 export type StopReason = 'convergence' | 'saturation' | 'maxRounds' | 'manual' | 'framework_aligned' | 'evidence_insufficient'
 
 export function normalizeStopReason(v: unknown): StopReason | null {
+  if (v === 'budget_exhausted') return 'maxRounds' // compat alias
+  if (v === 'manual_stop') return 'manual' // compat alias
   return v === 'convergence' || v === 'saturation' || v === 'maxRounds' || v === 'manual' || v === 'framework_aligned' || v === 'evidence_insufficient' ? v : null
+}
+
+export type DebateStage = 'framing' | 'dispute' | 'evidence' | 'convergence_check' | 'synth'
+
+export function computeDebateStage(rounds: DebateRound[], status: DebateStatus): DebateStage {
+  if (status === 'done' || status === 'failed' || status === 'stopped') {
+    // synth if we reached terminal mapping phase; keep simple.
+    if (rounds.length > 0) return 'synth'
+  }
+  if (rounds.length === 0) return 'framing'
+  const last = rounds[rounds.length - 1]
+  const hasEvidence = [last.builderControl, last.challengerControl].some(c => (c?.claims.length ?? 0) > 0 || (c?.evidence_refs.length ?? 0) > 0)
+  if (roundConverged(last)) return 'convergence_check'
+  if (hasEvidence) return 'evidence'
+  return 'dispute'
+}
+
+export interface StopGateReport {
+  minRoundsMet: boolean
+  agreed: boolean
+  answersAligned: boolean
+  highPriorityPendingCleared: boolean
+  noMaterialChange: boolean
+  unmet: string[]
+}
+
+export function evaluateStopGates(rounds: DebateRound[], maxRounds: number): StopGateReport {
+  const last = rounds[rounds.length - 1]
+  const agreed = last ? roundConverged(last) : false
+  const answersAligned = last ? normalizeAnswer(last.builderAnswer) !== '' && normalizeAnswer(last.builderAnswer) === normalizeAnswer(last.challengerAnswer) : false
+  const minRoundsMet = rounds.length >= 2
+  const highPriorityPendingCleared = !last?.challengerControl?.pending?.some(p => p.priority === 'high')
+  const noMaterialChange = last ? last.hasNewInfo === false : false
+  const unmet: string[] = []
+  if (!minRoundsMet) unmet.push('min_rounds')
+  if (!agreed) unmet.push('agree')
+  if (!answersAligned) unmet.push('answers_aligned')
+  if (!highPriorityPendingCleared) unmet.push('high_priority_pending_cleared')
+  if (!noMaterialChange) unmet.push('no_material_change_round')
+  void maxRounds
+  return { minRoundsMet, agreed, answersAligned, highPriorityPendingCleared, noMaterialChange, unmet }
 }
 
 /** 辩论配置(v0.2:只留三模型+轮数,问题/题型/lens/背景全自动)。 */

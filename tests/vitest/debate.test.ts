@@ -396,11 +396,36 @@ describe('stop protocol', () => {
   })
 
   it('S29 首轮双 agree 仅为 framework_aligned, 不算收敛', () => {
-    const r1 = toDebateRound(1, 'agree=true\nanswer=选A', 'agree=true\nanswer=选A', '')
+    const r1 = toDebateRound(1, 'agree=true\nanswer=选A\n本轮没有新增缺口', 'agree=true\nanswer=选A\n本轮没有新增观点', '')
     expect(roundConverged(r1)).toBe(true)
     expect(evaluateStopDecision([r1], 5)).toBe('framework_aligned')
-    const r2 = toDebateRound(2, 'agree=true\nanswer=选A', 'agree=true\nanswer=选A', 'prev')
+    const r2 = toDebateRound(2, 'agree=true\nanswer=选A\n本轮没有新增缺口', 'agree=true\nanswer=选A\n本轮没有新增观点', 'prev')
     expect(evaluateStopDecision([r1, r2], 5)).toBe('convergence')
+  })
+
+  it('S29 高优先未决项未清时不收敛', () => {
+    const challenger = [
+      '```json',
+      JSON.stringify({
+        schema_version: 1,
+        role: 'challenger',
+        round: 2,
+        framing: { main_question: 'Q', criterion: 'C', value_judgment: 'V' },
+        answer: '选A',
+        agree: true,
+        pending: [{ id: 'p1', text: '关键风险未证实', priority: 'high', close_condition: '给出证据' }],
+        claims: [],
+        evidence_refs: [],
+        concessions: [],
+        audit: { missing_sections: [], pointer_missing: [] },
+      }),
+      '```',
+      'agree=true',
+      'answer=选A',
+    ].join('\n')
+    const r1 = toDebateRound(1, 'agree=true\nanswer=选A', 'agree=false\nanswer=选A', '')
+    const r2 = toDebateRound(2, 'agree=true\nanswer=选A', challenger, '')
+    expect(evaluateStopDecision([r1, r2], 5)).toBe('framework_aligned')
   })
 
   it('parseAgree 只认显式接受(含全角与中文)', () => {
@@ -701,13 +726,13 @@ describe('resident relay', () => {
     const s = makeSession()
     s.transcript.push({ seq: 1, role: 'builder', round: 0, text: '开题立场 A' })
     s.transcript.push({ seq: 2, role: 'challenger', round: 0, text: '开题挑战 B' })
-    const v = recordRoundAndJudge(s, 1, 'agree=true\nanswer=上 K8s', 'agree=true\nanswer=上K8s。', 800)
+    const v = recordRoundAndJudge(s, 1, 'agree=true\nanswer=上 K8s\n本轮没有新增缺口', 'agree=true\nanswer=上K8s。\n本轮没有新增观点', 800)
     // S29: 首轮一致只能 framework_aligned，不算收敛
     expect(v).toBe('framework_aligned')
     expect(s.rounds.length).toBe(1)
     expect(s.rounds[0].builderRelayChars).toBe(800)
     expect(s.rounds[0].builderAgree).toBe(true)
-    const v2 = recordRoundAndJudge(s, 2, 'agree=true\nanswer=上 K8s', 'agree=true\nanswer=上K8s。', 300)
+    const v2 = recordRoundAndJudge(s, 2, 'agree=true\nanswer=上 K8s\n本轮没有新增缺口', 'agree=true\nanswer=上K8s。\n本轮没有新增观点', 300)
     expect(v2).toBe('convergence')
   })
   it('判定同源:显式无新增 → 饱和(不再跑满)', () => {
