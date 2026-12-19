@@ -250,6 +250,8 @@ interface DebateSession {
   rounds: DebateRound[]
   /** 实际驱动方式(single=单线分叉交替,resident=常驻交棒,oneShot=一次性起辩回退)。 */
   mode: 'single' | 'resident' | 'oneShot'
+  /** S28: last round parse/repair metadata (transient, not persisted). */
+  _lastParseMeta?: { builder: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] }; challenger: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] } }
   /** 单线/常驻建对失败原因(成功回退时也记,便于面板/探针看清为什么没走单线)。 */
   residentError: string | null
   /**

@@ -11,6 +11,7 @@ import {
   buildChallengerPrompt,
   toDebateRound,
   roundConverged,
+  evaluateStopDecision,
   auditQuotes,
   QUOTABLE_MIN_LEN,
   QUOTE_FRAG_LEN,
@@ -392,6 +393,14 @@ describe('stop protocol', () => {
     const rec = toDebateRound(1, bad, bad, '')
     expect(roundConverged(rec)).toBe(false)
     expect(rec.parseMeta?.builder.errors.length).toBeGreaterThan(0)
+  })
+
+  it('S29 首轮双 agree 仅为 framework_aligned, 不算收敛', () => {
+    const r1 = toDebateRound(1, 'agree=true\nanswer=选A', 'agree=true\nanswer=选A', '')
+    expect(roundConverged(r1)).toBe(true)
+    expect(evaluateStopDecision([r1], 5)).toBe('framework_aligned')
+    const r2 = toDebateRound(2, 'agree=true\nanswer=选A', 'agree=true\nanswer=选A', 'prev')
+    expect(evaluateStopDecision([r1, r2], 5)).toBe('convergence')
   })
 
   it('parseAgree 只认显式接受(含全角与中文)', () => {
