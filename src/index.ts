@@ -2305,6 +2305,7 @@ export default {
           const body = await readJsonBody(req)
           const session = sessions.get(String(body.id ?? ''))
           if (!session) return writeJson(res, { ok: false, error: 'unknown-id' })
+          const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
           return writeJson(res, {
             ok: true,
             id: session.id,
@@ -2328,6 +2329,9 @@ export default {
             parentSid: session.parentSid,
             placeholderRaised: session.placeholderRaised ?? undefined,
             stopReason: session.stopReason,
+            stopReasonText: stopReasonText(session),
+            stage: computeDebateStage(session.rounds, session.status),
+            unmetGates: gates.unmet,
             rounds: session.rounds,
             mode: session.mode,
             residentError: session.residentError,
