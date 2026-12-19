@@ -1163,6 +1163,49 @@ export function normalizeStopReason(v: unknown): StopReason | null {
   return v === 'convergence' || v === 'saturation' || v === 'maxRounds' || v === 'manual' || v === 'framework_aligned' || v === 'evidence_insufficient' ? v : null
 }
 
+export type ErrorGrade = 'retriable' | 'degradable' | 'fatal'
+
+export interface DebateErrorRecord {
+  stage: DebateStage | 'unknown'
+  code: string
+  message: string
+  grade: ErrorGrade
+  attempt?: number
+  repair_attempted?: boolean
+  action: string
+}
+
+export function classifyDebateError(err: unknown, stage: DebateErrorRecord['stage'], attempt?: number, repairAttempted?: boolean): DebateErrorRecord {
+  const raw = err instanceof Error ? err.message : String(err ?? 'unknown error')
+  const message = raw && raw !== 'undefined' && raw !== 'null' ? raw : 'unknown error'
+  const lower = message.toLowerCase()
+  let grade: ErrorGrade = 'fatal'
+  let code = 'unknown_error'
+  let action = '新开一局并检查模型/配置'
+  if (lower.includes('aborted') || lower.includes('cancel')) {
+    grade = 'fatal'
+    code = 'aborted'
+    action = '用户中止；如需继续请新开一局'
+  } else if (lower.includes('timeout') || lower.includes('network') || lower.includes('fetch') || lower.includes('econn') || lower.includes('502') || lower.includes('503') || lower.includes('504')) {
+    grade = 'retriable'
+    code = 'transient_transport'
+    action = '检查代理/网络后重试该局'
+  } else if (lower.includes('no function call') || lower.includes('tool_call') || lower.includes('protocol')) {
+    grade = 'fatal'
+    code = 'tool_protocol'
+    action = '新开一局；避免在同一坏历史上重投'
+  } else if (stage === 'synth') {
+    grade = 'degradable'
+    code = 'synth_failed'
+    action = '已降级为结构化兜底；可重开一局重新制图'
+  } else if (lower.includes('route') || lower.includes('model')) {
+    grade = 'fatal'
+    code = 'model_route'
+    action = '检查模型路由/配置后新开一局'
+  }
+  return { stage, code, message, grade, attempt, repair_attempted: repairAttempted, action }
+}
+
 export type DebateStage = 'framing' | 'dispute' | 'evidence' | 'convergence_check' | 'synth'
 
 export function computeDebateStage(rounds: DebateRound[], status: DebateStatus): DebateStage {

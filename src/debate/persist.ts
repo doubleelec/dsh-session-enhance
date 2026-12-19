@@ -60,6 +60,8 @@ export interface SessionRecord {
   map: DebateMap | null
   mapText: string | null
   error: string | null
+  /** S32: 结构化错误记录(可选,旧记录缺省)。 */
+  errorRecord?: { stage: string; code: string; message: string; grade: string; attempt?: number; repair_attempted?: boolean; action: string } | null
   createdAt: number
   updatedAt: number
   progress: string
@@ -104,6 +106,7 @@ export function toRecord(s: PersistableSession): SessionRecord {
     map: s.map,
     mapText: s.mapText,
     error: s.error,
+    errorRecord: s.errorRecord ?? null,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     progress: s.progress,
@@ -158,6 +161,7 @@ export function fromRecord(raw: unknown): SessionRecord | null {
     map: isObj(raw.map) ? (raw.map as unknown as DebateMap) : null,
     mapText: typeof raw.mapText === 'string' ? raw.mapText : null,
     error: typeof raw.error === 'string' ? raw.error : null,
+    errorRecord: isObj(raw.errorRecord) ? (raw.errorRecord as any) : null,
     createdAt: num(raw.createdAt, 0),
     updatedAt: num(raw.updatedAt, 0),
     progress: str(raw.progress),
@@ -257,6 +261,7 @@ export interface ReportInput {
   finishedAt: number
   status: DebateStatus
   error: string | null
+  errorRecord?: { stage: string; code: string; message: string; grade: string; action: string } | null
   stopReason: StopReason | null
   maxRounds: number
   decisionSummary: string | null
@@ -297,6 +302,10 @@ export function renderReport(i: ReportInput): string {
   lines.push(`| 起止 | ${cell(stamp(i.createdAt))} → ${cell(stamp(i.finishedAt))}(${cell(duration(i.finishedAt - i.createdAt))}) |`)
   lines.push(`| 状态 | ${cell(i.status)}${i.error ? ` · 错误:${cell(i.error)}` : ''} |`)
   lines.push(`| 停机 | ${cell(i.stopText)} |`)
+  if (i.errorRecord) {
+    lines.push(`| 错误分级 | ${cell(`${i.errorRecord.grade}/${i.errorRecord.code} @ ${i.errorRecord.stage}`)} |`)
+    lines.push(`| 建议动作 | ${cell(i.errorRecord.action)} |`)
+  }
   if (i.stage) lines.push(`| 阶段 | ${cell(i.stage)} |`)
   if (i.unmetGates && i.unmetGates.length > 0) lines.push(`| 未满足门控 | ${cell(i.unmetGates.join(', '))} |`)
   lines.push(`| 交锋 | ${i.rounds.length} 轮(上限 ${i.maxRounds}) |`)

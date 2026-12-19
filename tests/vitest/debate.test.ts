@@ -501,6 +501,19 @@ describe('stop protocol', () => {
     expect(fallback).toContain('建议下一步')
   })
 
+  it('S32 错误分级给出可执行动作', async () => {
+    const mod = await import('../../src/debate/debate')
+    const net = mod.classifyDebateError(new Error('network timeout'), 'dispute')
+    expect(net.grade).toBe('retriable')
+    expect(net.code).toBe('transient_transport')
+    expect(net.action).toContain('重试')
+    const synth = mod.classifyDebateError(new Error('bad synth'), 'synth')
+    expect(synth.grade).toBe('degradable')
+    expect(synth.code).toBe('synth_failed')
+    const aborted = mod.classifyDebateError(new Error('aborted'), 'dispute')
+    expect(aborted.code).toBe('aborted')
+  })
+
   it('parseAgree 只认显式接受(含全角与中文)', () => {
     expect(parseAgree('## 结论摘要\nagree=true\nanswer=上 K8s')).toBe(true)
     expect(parseAgree('agree = True')).toBe(true)

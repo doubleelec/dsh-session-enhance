@@ -24,7 +24,7 @@ import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, v
 export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
 import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
-import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage } from './debate/debate'
+import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage, classifyDebateError } from './debate/debate'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -232,6 +232,8 @@ interface DebateSession {
   /** 制图原文(v0.2:结构化解析前原样返回,自然进会话)。 */
   mapText: string | null
   error: string | null
+  /** S32: 结构化错误记录(可选)。 */
+  errorRecord?: { stage: string; code: string; message: string; grade: string; attempt?: number; repair_attempted?: boolean; action: string } | null
   createdAt: number
   updatedAt: number
   /** 是否镜像到 parent 对话区(真实会话才 append;自建 parent 没有对话区,只进面板)。 */
@@ -668,6 +670,7 @@ async function loadPersisted(ctx: Context): Promise<number> {
         map: fixed.map,
         mapText: fixed.mapText,
         error: fixed.error,
+        errorRecord: fixed.errorRecord ?? null,
         createdAt: fixed.createdAt,
         updatedAt: fixed.updatedAt,
         // 恢复的局没有活着的 parent,也没有在写的流:镜像/直播这两个进程内概念一律按关闭处理。
@@ -758,6 +761,7 @@ async function writeReport(session: DebateSession): Promise<string | null> {
       finishedAt: Date.now(),
       status: session.status,
       error: session.error,
+      errorRecord: session.errorRecord ?? null,
       stopReason: session.stopReason,
       maxRounds: session.config.maxRounds,
       decisionSummary: session.decisionSummary,
@@ -1290,9 +1294,11 @@ export function readParentEvents(parent: ParentAgent): { type: string; data?: un
 }
 
 /** 标记失败并抛错(host 直驱用)。 */
-export function failSession(session: DebateSession, err: unknown): never {
+export function failSession(session: DebateSession, err: unknown, stage: 'framing' | 'dispute' | 'evidence' | 'convergence_check' | 'synth' | 'unknown' = 'unknown'): never {
   session.status = 'failed'
-  session.error = err instanceof Error ? err.message : String(err)
+  const rec = classifyDebateError(err, stage)
+  session.error = rec.message
+  session.errorRecord = rec
   session.updatedAt = Date.now()
   throw err
 }
@@ -1644,9 +1650,11 @@ export async function runHostDebate(
       const synthError = e instanceof Error ? e.message : String(e)
       if (signal.aborted || synthError === 'aborted') throw e
       session.mapText = null
-      session.error = `synthesizer-failed:${synthError}`
+      const rec = classifyDebateError(e, 'synth')
+      session.error = `synthesizer-failed:${rec.message}`
+      session.errorRecord = rec
       session.decisionSummary = buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-      mirror(parent, session, `⚠️ 制图员失败(${synthError}),交锋实录仍在——先用判定数据兜底收尾,全文见面板 transcript。`)
+      mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——先用判定数据兜底收尾,全文见面板 transcript。`)
       mirror(parent, session, finalStatement(auto.question, session.decisionSummary))
     }
     setProgress(session, '已完成')
@@ -1681,9 +1689,12 @@ export async function runHostDebate(
     if (signal.aborted || (err instanceof Error && err.message === 'aborted')) {
       session.status = 'stopped'
       session.error = null
+      session.errorRecord = null
     } else {
       session.status = 'failed'
-      session.error = err instanceof Error ? err.message : String(err)
+      const rec = classifyDebateError(err, computeDebateStage(session.rounds, session.status))
+      session.error = rec.message
+      session.errorRecord = rec
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
     await persist(ctx, session)
@@ -2240,6 +2251,7 @@ export default {
             map: null,
             mapText: null,
             error: null,
+            errorRecord: null,
             createdAt: Date.now(),
             updatedAt: Date.now(),
             mirrorToChat: false,
@@ -2259,8 +2271,8 @@ export default {
             reportRel: null,
             persistError: null,
             reportError: null,
-        sweepError: null,
-        sweptSessions: [],
+            sweepError: null,
+            sweptSessions: [],
             restored: false,
           }
           session.flush = () => schedulePersist(ctx, session)
@@ -2334,6 +2346,7 @@ export default {
             mapText: session.mapText,
             map: session.map,
             error: session.error,
+            errorRecord: session.errorRecord ?? null,
             progress: session.progress,
             mirrorCount: session.mirrorCount,
             mirrorError: session.mirrorError,
