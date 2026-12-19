@@ -22,6 +22,7 @@ import {
   parseAgree,
   parseAnswer,
   detectNewInfo,
+  normalizeAuditThresholds,
   hasNewInfoSignal,
   slimHandoff,
   parsePendingItems,
@@ -457,6 +458,13 @@ describe('stop protocol', () => {
     expect(r1.metrics?.reasons).toContain('citation_hit_low')
     // audit-blocked + not agreed => evidence_insufficient (no fake convergence)
     expect(evaluateStopDecision([r1], 5)).toBe('evidence_insufficient')
+  })
+
+  it('S30 审计阈值归一化有安全下限', () => {
+    const t = normalizeAuditThresholds({ minCitationHitRate: -1, maxHallucinatedPointerRate: 2, maxMissingSectionRate: 0 })
+    expect(t.minCitationHitRate).toBe(0)
+    expect(t.maxHallucinatedPointerRate).toBe(1)
+    expect(t.maxMissingSectionRate).toBe(0.1)
   })
 
   it('parseAgree 只认显式接受(含全角与中文)', () => {
