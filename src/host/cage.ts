@@ -6,6 +6,7 @@
  * 名单依据:2026-10-20 线上 scope 实测(standard preset,31 个全局工具)。
  */
 import type { ParentAgent, SubagentsLike, TextContentBlock } from './types'
+import { buildControlRepairPrompt, needsControlRepair, parseRoundControl } from '../debate/debate'
 
 /**
  * 辩论子 agent 工具笼(S16 白名单:只读论证员):
@@ -113,8 +114,49 @@ export function turnVerdict(idleMs: number, totalMs: number): 'ok' | 'stalled' |
   return 'ok'
 }
 
+export interface AskSubagentRepairResult {
+  text: string
+  meta: { source: 'structured' | 'legacy'; repair_attempted: boolean; repair_succeeded: boolean; errors: string[] }
+}
+
 /** 起一次 one-shot 子 agent 并取文本(单步超时 + 实报原因)。 */
 export async function askSubagent(
+  subagents: SubagentsLike,
+  parent: ParentAgent,
+  sessionId: string,
+  role: 'builder' | 'challenger' | 'synthesizer',
+  prompt: string,
+  route: { provider: string; model: string },
+  signal: AbortSignal,
+): Promise<string> {
+  return (await askSubagentWithRepair(subagents, parent, sessionId, role, prompt, route, signal)).text
+}
+
+/** Ask + one repair retry for malformed/missing structured control (ADR-0040, S28). */
+export async function askSubagentWithRepair(
+  subagents: SubagentsLike,
+  parent: ParentAgent,
+  sessionId: string,
+  role: 'builder' | 'challenger' | 'synthesizer',
+  prompt: string,
+  route: { provider: string; model: string },
+  signal: AbortSignal,
+): Promise<AskSubagentRepairResult> {
+  const text = await askSubagentOnce(subagents, parent, sessionId, role, prompt, route, signal)
+  if (role === 'synthesizer') return { text, meta: { source: 'legacy', repair_attempted: false, repair_succeeded: false, errors: [] } }
+  const parsed = parseRoundControl(text, role, 0)
+  if (!needsControlRepair(parsed)) return { text, meta: parsed.meta }
+  try {
+    const repaired = await askSubagentOnce(subagents, parent, sessionId, role, buildControlRepairPrompt(text, parsed.meta.errors), route, signal)
+    const repairedParsed = parseRoundControl(repaired, role, 0)
+    const ok = !needsControlRepair(repairedParsed)
+    return { text: repaired, meta: { ...repairedParsed.meta, repair_attempted: true, repair_succeeded: ok, errors: repairedParsed.meta.errors } }
+  } catch {
+    return { text, meta: { ...parsed.meta, repair_attempted: true, repair_succeeded: false, errors: [...parsed.meta.errors, 'repair failed'] } }
+  }
+}
+
+async function askSubagentOnce(
   subagents: SubagentsLike,
   parent: ParentAgent,
   sessionId: string,

@@ -45,6 +45,10 @@ import {
   isMirrorNoise,
   type DebateRound,
   type TranscriptEntry,
+  parseRoundControl,
+  isControlUsable,
+  buildControlRepairPrompt,
+  ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
 import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, MIRROR_SOURCE_KIND, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
@@ -344,6 +348,52 @@ describe('session context prompts', () => {
 })
 
 describe('stop protocol', () => {
+  it('S28 结构化 control: 合法 JSON 可解析并标记 usable', () => {
+    const text = `## 结论摘要
+主问题: 选 A 还是 B
+判据: 成本
+价值判断: 偏向稳
+正文
+\n\`\`\`json
+{"schema_version":1,"main_question":"选 A 还是 B","criterion":"成本","value_judgment":"偏向稳","answer":"选 A","agree":false,"pending":[{"id":"p1","text":"补成本数据","priority":"high","close_condition":"给出报价"}],"claims":[{"id":"c1","text":"A 更便宜","kind":"fact","status":"inferred","evidence_ids":["e1"]}],"evidence":[{"id":"e1","claim_id":"c1","status":"missing"}],"concessions":[]}
+\`\`\``
+    const p = parseRoundControl(text, 'builder', 1)
+    expect(p.control.schema_version).toBe(ROUND_SCHEMA_VERSION)
+    expect(p.control.answer).toBe('选 A')
+    expect(p.control.pending[0].id).toBe('p1')
+    expect(isControlUsable(p)).toBe(true)
+  })
+
+  it('S28 legacy 兼容: 无 JSON 仍按旧协议可用', () => {
+    const p = parseRoundControl('## 结论摘要\n主问题: x\n判据: y\n价值判断: z\n\nagree=false\nanswer=先 A\n待决清单=补数据', 'builder', 1)
+    expect(p.meta.source).toBe('legacy')
+    expect(isControlUsable(p)).toBe(true)
+    expect(p.control.pending[0].text).toContain('补数据')
+  })
+
+  it('S28 坏 JSON: 标记为不可用并可生成修复提示', () => {
+    const bad = '## 结论摘要\nx\n```json\n{"schema_version":1,"answer":\n```'
+    const p = parseRoundControl(bad, 'challenger', 2)
+    expect(isControlUsable(p)).toBe(false)
+    expect(p.meta.errors.join(' ')).toContain('invalid structured control json')
+    const prompt = buildControlRepairPrompt(bad, p.meta.errors)
+    expect(prompt).toContain('schema_version')
+  })
+
+  it('S28 toDebateRound 写入 control 与 parseMeta', () => {
+    const rec = toDebateRound(2, 'agree=true\nanswer=上 K8s', 'agree=true\nanswer=上K8s。', '旧文本')
+    expect(rec.builderControl?.agree).toBe(true)
+    expect(rec.challengerControl?.answer).toContain('上K8s')
+    expect(rec.parseMeta?.builder.source).toBe('legacy')
+  })
+
+  it('S28 malformed structured control 不伪造收敛', () => {
+    const bad = '```json\n{"schema_version":1,"answer":"选A"}\n```' // missing agree/framing
+    const rec = toDebateRound(1, bad, bad, '')
+    expect(roundConverged(rec)).toBe(false)
+    expect(rec.parseMeta?.builder.errors.length).toBeGreaterThan(0)
+  })
+
   it('parseAgree 只认显式接受(含全角与中文)', () => {
     expect(parseAgree('## 结论摘要\nagree=true\nanswer=上 K8s')).toBe(true)
     expect(parseAgree('agree = True')).toBe(true)

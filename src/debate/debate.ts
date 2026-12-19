@@ -14,6 +14,278 @@ export type ClaimKind = 'fact' | 'reasoning' | 'value'
 /** 断言状态四态:已支撑 / 推断 / 缺失 / 矛盾 —— 没有第五态(ADR-0001/0005)。 */
 export type ClaimStatus = 'supported' | 'inferred' | 'missing' | 'contradicted'
 
+/** 结构化轮次产物 schema 版本(ADR-0040,S28):control 真源;Markdown 仅渲染投影。 */
+export const ROUND_SCHEMA_VERSION = 1
+
+export type PendingPriority = 'high' | 'medium' | 'low'
+
+export interface RoundPendingItem {
+  id: string
+  text: string
+  priority: PendingPriority
+  /** 可判定关闭条件(机器/人工可检查);缺失时由解析器补默认。 */
+  close_condition: string
+}
+
+export interface RoundClaim {
+  id: string
+  text: string
+  kind: ClaimKind
+  status: ClaimStatus
+  /** 引用的证据 id。 */
+  evidence_ids?: string[]
+}
+
+export interface RoundEvidence {
+  id: string
+  claim_id?: string
+  source?: string
+  date_or_window?: string
+  metric_or_scope?: string
+  status: 'verified' | 'unverifiable' | 'missing'
+  note?: string
+}
+
+export interface RoundConcession {
+  claim_id?: string
+  pending_id?: string
+  text: string
+}
+
+export interface RoundControl {
+  schema_version: number
+  role: 'builder' | 'challenger' | 'synthesizer'
+  round: number
+  main_question: string
+  criterion: string
+  value_judgment: string
+  answer: string
+  agree: boolean
+  pending: RoundPendingItem[]
+  claims: RoundClaim[]
+  evidence: RoundEvidence[]
+  concessions: RoundConcession[]
+  /** 机器可读新增说明;hasNewInfo 仍由宿主判定并落盘。 */
+  changes?: string[]
+  confidence_basis?: string
+}
+
+export interface RoundParseMeta {
+  source: 'structured' | 'legacy'
+  repair_attempted: boolean
+  repair_succeeded: boolean
+  errors: string[]
+}
+
+export interface RoundControlParse {
+  control: RoundControl
+  meta: RoundParseMeta
+}
+
+function asString(v: unknown): string { return typeof v === 'string' ? v.trim() : '' }
+function asBool(v: unknown): boolean | null { return typeof v === 'boolean' ? v : null }
+function asStrArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((s) => s.trim()).filter(Boolean) : []
+}
+function normalizePriority(v: unknown): PendingPriority {
+  return v === 'high' || v === 'low' ? v : 'medium'
+}
+
+function normalizePendingItems(items: unknown, fallback: string[] | null): RoundPendingItem[] {
+  const src = Array.isArray(items) ? items : null
+  if (src) {
+    const out: RoundPendingItem[] = []
+    for (let i = 0; i < src.length; i++) {
+      const it = src[i] as any
+      if (typeof it === 'string') {
+        const text = clipWord(it.trim(), PENDING_ITEM_MAX_LEN)
+        if (!text) continue
+        out.push({ id: `p${i + 1}`, text, priority: 'medium', close_condition: `明确给出“${text}”的可核验证据或明确判定不适用` })
+        continue
+      }
+      if (!it || typeof it !== 'object') continue
+      const text = clipWord(asString(it.text), PENDING_ITEM_MAX_LEN)
+      if (!text) continue
+      out.push({
+        id: asString(it.id) || `p${i + 1}`,
+        text,
+        priority: normalizePriority(it.priority),
+        close_condition: asString(it.close_condition) || `明确给出“${text}”的可核验证据或明确判定不适用`,
+      })
+      if (out.length >= PENDING_MAX_ITEMS) break
+    }
+    return out.slice(0, PENDING_MAX_ITEMS)
+  }
+  return (fallback ?? []).slice(0, PENDING_MAX_ITEMS).map((text, i) => ({
+    id: `p${i + 1}`,
+    text: clipWord(text, PENDING_ITEM_MAX_LEN),
+    priority: 'medium' as const,
+    close_condition: `明确给出“${text}”的可核验证据或明确判定不适用`,
+  }))
+}
+
+function normalizeClaims(v: unknown): RoundClaim[] {
+  if (!Array.isArray(v)) return []
+  const out: RoundClaim[] = []
+  for (let i = 0; i < v.length; i++) {
+    const it = v[i] as any
+    if (!it || typeof it !== 'object') continue
+    const text = asString(it.text)
+    if (!text) continue
+    const kind: ClaimKind = it.kind === 'reasoning' || it.kind === 'value' ? it.kind : 'fact'
+    const status: ClaimStatus = it.status === 'supported' || it.status === 'inferred' || it.status === 'contradicted' ? it.status : 'missing'
+    out.push({ id: asString(it.id) || `c${i + 1}`, text, kind, status, evidence_ids: asStrArray(it.evidence_ids) })
+  }
+  return out
+}
+
+function normalizeEvidence(v: unknown): RoundEvidence[] {
+  if (!Array.isArray(v)) return []
+  const out: RoundEvidence[] = []
+  for (let i = 0; i < v.length; i++) {
+    const it = v[i] as any
+    if (!it || typeof it !== 'object') continue
+    const status = it.status === 'verified' || it.status === 'unverifiable' ? it.status : 'missing'
+    out.push({
+      id: asString(it.id) || `e${i + 1}`,
+      claim_id: asString(it.claim_id) || undefined,
+      source: asString(it.source) || undefined,
+      date_or_window: asString(it.date_or_window) || undefined,
+      metric_or_scope: asString(it.metric_or_scope) || undefined,
+      status,
+      note: asString(it.note) || undefined,
+    })
+  }
+  return out
+}
+
+function normalizeConcessions(v: unknown): RoundConcession[] {
+  if (!Array.isArray(v)) return []
+  return v.map((it: any) => ({
+    claim_id: asString(it?.claim_id) || undefined,
+    pending_id: asString(it?.pending_id) || undefined,
+    text: asString(it?.text),
+  })).filter((x) => x.text !== '')
+}
+
+function extractControlJson(text: string): any | null {
+  const fenced = text.match(/```json\s*([\s\S]*?)```/i)
+  const raw = fenced ? fenced[1] : null
+  const candidate = raw ?? (() => {
+    const m = text.match(/\{[\s\S]*"schema_version"[\s\S]*\}\s*$/)
+    return m ? m[0] : null
+  })()
+  if (!candidate) return null
+  try { return JSON.parse(candidate) } catch { return null }
+}
+
+function hasControlJsonAttempt(text: string): boolean {
+  return /```json/i.test(text) || /"schema_version"\s*:/.test(text)
+}
+
+export function parseRoundControl(text: string, role: RoundControl['role'], round: number): RoundControlParse {
+  const errors: string[] = []
+  const obj = extractControlJson(text)
+  const legacyPending = parsePendingItems(text)
+  const legacy = {
+    answer: parseAnswer(text),
+    agree: parseAgree(text),
+    pending: normalizePendingItems(null, legacyPending),
+    framing: parseFraming(text),
+  }
+  if (obj && typeof obj === 'object') {
+    const answer = asString(obj.answer)
+    const agree = asBool(obj.agree)
+    const main_question = asString(obj.main_question)
+    const criterion = asString(obj.criterion)
+    const value_judgment = asString(obj.value_judgment)
+    if (!answer) errors.push('missing answer')
+    if (agree === null) errors.push('missing agree')
+    if (!main_question) errors.push('missing main_question')
+    if (!criterion) errors.push('missing criterion')
+    if (!value_judgment) errors.push('missing value_judgment')
+    const control: RoundControl = {
+      schema_version: Number(obj.schema_version) === ROUND_SCHEMA_VERSION ? ROUND_SCHEMA_VERSION : ROUND_SCHEMA_VERSION,
+      role,
+      round,
+      main_question: main_question || legacy.framing.main_question || '(未提炼主问题)',
+      criterion: criterion || legacy.framing.criterion || '(未给判据)',
+      value_judgment: value_judgment || legacy.framing.value_judgment || '(未声明价值判断)',
+      answer: answer || legacy.answer,
+      agree: agree ?? legacy.agree,
+      pending: normalizePendingItems(obj.pending, legacyPending),
+      claims: normalizeClaims(obj.claims),
+      evidence: normalizeEvidence(obj.evidence),
+      concessions: normalizeConcessions(obj.concessions),
+      changes: asStrArray(obj.changes),
+      confidence_basis: asString(obj.confidence_basis) || undefined,
+    }
+    return { control, meta: { source: 'structured', repair_attempted: false, repair_succeeded: false, errors } }
+  }
+  // legacy fallback
+  const control: RoundControl = {
+    schema_version: ROUND_SCHEMA_VERSION,
+    role,
+    round,
+    main_question: legacy.framing.main_question || '(未提炼主问题)',
+    criterion: legacy.framing.criterion || '(未给判据)',
+    value_judgment: legacy.framing.value_judgment || '(未声明价值判断)',
+    answer: legacy.answer,
+    agree: legacy.agree,
+    pending: legacy.pending,
+    claims: [],
+    evidence: [],
+    concessions: [],
+    changes: sectionOf(text, '本轮变化') ? [sectionOf(text, '本轮变化')] : [],
+  }
+  if (hasControlJsonAttempt(text)) errors.push('invalid structured control json')
+  else errors.push('no structured control json')
+  return { control, meta: { source: 'legacy', repair_attempted: false, repair_succeeded: false, errors } }
+}
+
+function parseFraming(text: string): { main_question: string; criterion: string; value_judgment: string } {
+  const sec = sectionOf(text, '结论摘要')
+  const pick = (name: string): string => {
+    const m = sec.match(new RegExp(`(?:^|\\n)\\s*${name}\\s*[:：]\\s*([^\\n]+)`))
+    return m ? m[1].trim() : ''
+  }
+  return { main_question: pick('主问题'), criterion: pick('判据'), value_judgment: pick('价值判断') }
+}
+
+/** Whether control should trigger one repair retry (S28): malformed JSON attempt, or structured JSON missing required fields. Plain legacy markdown stays on the legacy path. */
+export function needsControlRepair(parse: RoundControlParse): boolean {
+  if (parse.meta.source === 'legacy') return hasControlJsonAttemptError(parse.meta.errors)
+  return !isControlUsable(parse)
+}
+
+export function isControlUsable(parse: RoundControlParse): boolean {
+  // Legacy markdown (no JSON attempt) remains usable for backward compat.
+  if (parse.meta.source === 'legacy' && !hasControlJsonAttemptError(parse.meta.errors)) {
+    return true
+  }
+  return parse.meta.errors.length === 0 && parse.control.answer !== '' && parse.control.main_question !== '(未提炼主问题)' && parse.control.criterion !== '(未给判据)'
+}
+
+export function hasControlJsonAttemptError(errors: string[]): boolean {
+  return errors.includes('invalid structured control json')
+}
+
+export function buildControlRepairPrompt(original: string, errors: string[]): string {
+  return [
+    '你的上一条输出缺少可解析的结构化控制块。请只修格式/补字段，不改变立场与论证。',
+    `缺失/问题: ${errors.join('; ') || 'unknown'}`,
+    '请在回复末尾追加一个 ```json 代码块，内容为对象，字段：',
+    '{"schema_version":1,"main_question":"...","criterion":"...","value_judgment":"...","answer":"...","agree":true|false,"pending":[{"id":"p1","text":"...","priority":"high|medium|low","close_condition":"..."}],"claims":[],"evidence":[],"concessions":[],"changes":["..."]}',
+    '不要输出其它代码块。下面是原输出：',
+    original,
+  ].join('\n')
+}
+
+export function pendingTexts(control: RoundControl | null | undefined): string[] | null {
+  if (!control) return null
+  return control.pending.map((p) => p.text)
+}
+
 /** 第五态黑话:一旦出现视为无效输出,打回重出。 */
 const BANNED_PHRASES = ['大概能', '基本满足', '总体可行', '原则上可以', '差不多', '应该没问题']
 
@@ -455,7 +727,13 @@ export interface DebateRound {
    * 可选:老记录没有它,读到即 unknown(不 bump RECORD_VERSION,见 ADR-0021);
    * null=本轮无文件型指针(跟 quoteAudit.hitRate=null 同一哲学)。
    */
-  pointerAudit?: PointerAudit | null}
+  pointerAudit?: PointerAudit | null
+  /** 结构化控制产物(ADR-0040,S28)。缺失表示旧局/legacy 解析。 */
+  builderControl?: RoundControl | null
+  challengerControl?: RoundControl | null
+  /** 解析/修复元信息(ADR-0040,S28)。 */
+  parseMeta?: { builder: RoundParseMeta; challenger: RoundParseMeta } | null
+}
 
 /**
  * 引用审计(B6):挑战者"必须引用对方原文"的硬约束有没有被遵守,
@@ -707,6 +985,7 @@ export function toDebateRound(
   prevCombined: string,
   builderRelayChars = 0,
   exists?: (p: string) => boolean,
+  parseMetaOverride?: { builder: RoundParseMeta; challenger: RoundParseMeta },
 ): DebateRound {
   const currCombined = [builderOut, challengerOut].join('\n\n')
   // v4:新增判定优先只看双方「本轮变化」段(整篇找信号词永远命中)。
@@ -716,16 +995,21 @@ export function toDebateRound(
   const hasNewInfo = prevChanges !== '' && currChanges !== ''
     ? detectNewInfo(prevChanges, currChanges)
     : detectNewInfo(prevCombined, currCombined)
+  const bCtl = parseRoundControl(builderOut, 'builder', round)
+  const cCtl = parseRoundControl(challengerOut, 'challenger', round)
+  const bUsable = isControlUsable(bCtl)
+  const cUsable = isControlUsable(cCtl)
+  const pendingItems = pendingTexts(cCtl.control)
   return {
     round,
-    builderAnswer: parseAnswer(builderOut),
-    builderAgree: parseAgree(builderOut),
-    challengerAnswer: parseAnswer(challengerOut),
-    challengerAgree: parseAgree(challengerOut),
+    builderAnswer: bUsable ? bCtl.control.answer : parseAnswer(builderOut),
+    builderAgree: bUsable ? bCtl.control.agree : parseAgree(builderOut),
+    challengerAnswer: cUsable ? cCtl.control.answer : parseAnswer(challengerOut),
+    challengerAgree: cUsable ? cCtl.control.agree : parseAgree(challengerOut),
     hasNewInfo,
     builderRelayChars,
     protoVersion: STOP_PROTOCOL_VERSION,
-    pendingItems: parsePendingItems(challengerOut),
+    pendingItems,
     quoteAudit: auditQuotes(builderOut, challengerOut),
     // H3 结构门留痕:任一方缺三段即记(只审计不 gate,旧记录缺它即 undefined)。
     malformedSides: (() => {
@@ -735,6 +1019,9 @@ export function toDebateRound(
     })(),
     // exists 没给(纯函数单测/旧调用) → 不验,记 null(无指针与没验都用 null,都是"无可审计数")。
     pointerAudit: exists ? auditPointers(currCombined, exists) : null,
+    builderControl: bCtl.control,
+    challengerControl: cCtl.control,
+    parseMeta: parseMetaOverride ?? { builder: bCtl.meta, challenger: cCtl.meta },
   }
 }
 
