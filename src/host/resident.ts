@@ -11,6 +11,7 @@ import type {
 } from './types'
 import { cageLabel, resolveToolAllow, scopedToolGuard, textOf, toolAllowFor, visibleNamesOf } from './cage'
 import { PROGRESS_POLL_MS, STEP_HARD_CAP_MS, STEP_STALL_MS, turnVerdict } from './cage'
+import { buildControlRepairPrompt, needsControlRepair, parseRoundControl } from '../debate/debate'
 
 /** 常驻辩手轮次尝试次数上限:provider 偶发内部错误时重投同一轮(同会话,记忆形状不变)。 */
 export const RESIDENT_TURN_ATTEMPTS = 3
@@ -425,5 +426,12 @@ async function driveResidentOnce(
   }
   const text = extractHandoffConclusion(suffix)
   if (text === null || text.trim() === '') throw new Error(`resident-${role}:empty-output`)
-  return text
+  const parsed = parseRoundControl(text, role, 0)
+  if (!needsControlRepair(parsed)) return text
+  try {
+    const repaired = await driveResidentOnce(agent, buildControlRepairPrompt(text, parsed.meta.errors), role, signal, onStream, pollMs)
+    return repaired
+  } catch {
+    return text
+  }
 }
