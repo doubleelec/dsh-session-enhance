@@ -1566,8 +1566,10 @@ export async function runHostDebate(
       // 模型先拿本轮小结发主节点,终局落定再拿结算文案收尾。
       try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦停机判定 */ }
       if (verdict === 'framework_aligned') {
-        setProgress(session, `第 ${r}/${session.config.maxRounds} 轮双方答案一致,但仅为框架一致(未过最小轮次/门控),继续验证`)
-        mirror(parent, session, `⚠️ 第 ${r} 轮双方 agree 同一答案,但仅为框架一致(待验证),不记为收敛——继续验证。`)
+        const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
+        const unmet = gates.unmet.length > 0 ? ` 未满足: ${gates.unmet.join(', ')}` : ''
+        setProgress(session, `第 ${r}/${session.config.maxRounds} 轮双方答案一致,但仅为框架一致(未过最小轮次/门控),继续验证${unmet}`)
+        mirror(parent, session, `⚠️ 第 ${r} 轮双方 agree 同一答案,但仅为框架一致(待验证),不记为收敛——继续验证。${unmet}`)
       } else if (verdict === 'convergence') {
         stop = 'convergence'
         const atCap = r >= session.config.maxRounds

@@ -732,6 +732,9 @@ describe('resident relay', () => {
     expect(s.rounds.length).toBe(1)
     expect(s.rounds[0].builderRelayChars).toBe(800)
     expect(s.rounds[0].builderAgree).toBe(true)
+    // round 2 needs round 1 transcript entries so hasNewInfo is computed against prior round.
+    s.transcript.push({ seq: 3, role: 'builder', round: 1, text: 'agree=true\nanswer=上 K8s\n本轮没有新增缺口' })
+    s.transcript.push({ seq: 4, role: 'challenger', round: 1, text: 'agree=true\nanswer=上K8s。\n本轮没有新增观点' })
     const v2 = recordRoundAndJudge(s, 2, 'agree=true\nanswer=上 K8s\n本轮没有新增缺口', 'agree=true\nanswer=上K8s。\n本轮没有新增观点', 300)
     expect(v2).toBe('convergence')
   })

@@ -1073,9 +1073,9 @@ export function evaluateStopDecision(rounds: DebateRound[], maxRounds: number): 
     return isSaturated(rounds) ? 'saturation' : null
   }
   if (agreed) {
-    // S29 convergence gate: min rounds + answers aligned + no high-priority pending.
-    // no-material-change/audit thresholds are enforced progressively (S30 adds audit gates).
-    if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared) return 'convergence'
+    // S29 convergence gate: min rounds + answers aligned + no high-priority pending + one no-material-change round.
+    // audit thresholds are enforced progressively (S30 adds audit gates / evidence_insufficient).
+    if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared && gates.noMaterialChange) return 'convergence'
     return 'framework_aligned'
   }
   if (isSaturated(rounds)) return 'saturation'
