@@ -428,6 +428,37 @@ describe('stop protocol', () => {
     expect(evaluateStopDecision([r1, r2], 5)).toBe('framework_aligned')
   })
 
+  it('S30 幻觉指针阻断收敛', () => {
+    const builder = 'agree=true\nanswer=选A\n## 详细论证\n见 src/not-exist.ts'
+    const challenger = 'agree=true\nanswer=选A\n## 详细论证\n同意\n本轮没有新增缺口'
+    const r1 = toDebateRound(1, builder, challenger, '', 0, () => false)
+    expect(r1.metrics?.blockedByAudit).toBe(true)
+    expect(r1.metrics?.reasons).toContain('pointer_hallucination')
+    expect(evaluateStopDecision([r1], 5)).toBe('framework_aligned')
+    const r2 = toDebateRound(2, builder, challenger, builder, 0, () => false, undefined, r1)
+    // persistent audit block => evidence_insufficient
+    expect(evaluateStopDecision([r1, r2], 5)).toBe('evidence_insufficient')
+  })
+
+  it('S30 低引用命中率阻断收敛', () => {
+    const builder = [
+      'agree=false',
+      'answer=选A',
+      '## 详细论证',
+      '第一条证据是用户增长放缓并且留存下降。',
+      '第二条证据是交付周期过长导致机会成本上升。',
+      '第三条证据是当前架构维护成本持续增加。',
+      '第四条证据是关键依赖升级风险不可控。',
+    ].join('\n')
+    const challenger = 'agree=false\nanswer=选A\n## 详细论证\n我不同意但没引用。\n本轮没有新增缺口'
+    const r1 = toDebateRound(1, builder, challenger, '')
+    expect(r1.quoteAudit.quotableLines).toBeGreaterThanOrEqual(3)
+    expect(r1.metrics?.blockedByAudit).toBe(true)
+    expect(r1.metrics?.reasons).toContain('citation_hit_low')
+    // audit-blocked + not agreed => evidence_insufficient (no fake convergence)
+    expect(evaluateStopDecision([r1], 5)).toBe('evidence_insufficient')
+  })
+
   it('parseAgree 只认显式接受(含全角与中文)', () => {
     expect(parseAgree('## 结论摘要\nagree=true\nanswer=上 K8s')).toBe(true)
     expect(parseAgree('agree = True')).toBe(true)

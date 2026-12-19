@@ -735,6 +735,69 @@ export interface DebateRound {
   challengerControl?: RoundControl | null
   /** 解析/修复元信息(ADR-0040,S28)。 */
   parseMeta?: { builder: RoundParseMeta; challenger: RoundParseMeta } | null
+  /** S30: 审计指标快照(可选,旧记录缺省)。 */
+  metrics?: RoundMetrics | null
+}
+
+export interface RoundMetrics {
+  citationHitRate: number | null
+  pointerHitRate: number | null
+  hallucinatedPointerRate: number | null
+  missingSectionRate: number
+  pendingCloseRate: number | null
+  verifiableEvidenceRate: number | null
+  blockedByAudit: boolean
+  reasons: string[]
+}
+
+export interface AuditThresholds {
+  minCitationHitRate: number
+  maxHallucinatedPointerRate: number
+  maxMissingSectionRate: number
+}
+
+export const DEFAULT_AUDIT_THRESHOLDS: AuditThresholds = {
+  minCitationHitRate: 0.15,
+  maxHallucinatedPointerRate: 0.34,
+  maxMissingSectionRate: 0.34,
+}
+
+export function normalizeAuditThresholds(t?: Partial<AuditThresholds> | null): AuditThresholds {
+  const d = DEFAULT_AUDIT_THRESHOLDS
+  const n = (v: unknown, fb: number) => typeof v === 'number' && Number.isFinite(v) ? v : fb
+  const minCitationHitRate = Math.max(0, Math.min(0.95, n(t?.minCitationHitRate, d.minCitationHitRate)))
+  const maxHallucinatedPointerRate = Math.max(0, Math.min(1, n(t?.maxHallucinatedPointerRate, d.maxHallucinatedPointerRate)))
+  const maxMissingSectionRate = Math.max(0.1, Math.min(1, n(t?.maxMissingSectionRate, d.maxMissingSectionRate))) // safe floor: never require perfect sections
+  return { minCitationHitRate, maxHallucinatedPointerRate, maxMissingSectionRate }
+}
+
+export function computeRoundMetrics(round: DebateRound, prev: DebateRound | undefined, thresholds: AuditThresholds = DEFAULT_AUDIT_THRESHOLDS): RoundMetrics {
+  const th = normalizeAuditThresholds(thresholds)
+  const citationHitRate = round.quoteAudit.hitRate
+  const pointerHitRate = round.pointerAudit?.hitRate ?? null
+  const hallucinatedPointerRate = round.pointerAudit && round.pointerAudit.total > 0
+    ? round.pointerAudit.missing.length / round.pointerAudit.total
+    : null
+  const missingCount = (round.malformedSides?.builder.length ?? 0) + (round.malformedSides?.challenger.length ?? 0)
+  const missingSectionRate = missingCount / 6 // 2 sides * 3 sections
+  const prevPending = prev?.pendingItems ?? null
+  const currPending = round.pendingItems ?? null
+  const pendingCloseRate = prevPending && prevPending.length > 0 && currPending !== null
+    ? Math.max(0, Math.min(1, (prevPending.length - currPending.length) / prevPending.length))
+    : null
+  const evidence = [...(round.builderControl?.evidence ?? []), ...(round.challengerControl?.evidence ?? [])]
+  const verifiableEvidenceRate = evidence.length > 0
+    ? evidence.filter(e => e.status === 'verified' || e.status === 'unverifiable').length / evidence.length
+    : null
+  const reasons: string[] = []
+  // S30: only block when there was meaningful quotable material; avoids penalizing tiny legacy outputs.
+  if (citationHitRate !== null && round.quoteAudit.quotableLines >= 3 && citationHitRate < th.minCitationHitRate) reasons.push('citation_hit_low')
+  if (hallucinatedPointerRate !== null && hallucinatedPointerRate > th.maxHallucinatedPointerRate) reasons.push('pointer_hallucination')
+  // missing sections are audited/reported; default not a hard convergence blocker for legacy rounds.
+  if (missingSectionRate > th.maxMissingSectionRate && round.schemaVersion === ROUND_SCHEMA_VERSION && (round.parseMeta?.builder.source === 'structured' || round.parseMeta?.challenger.source === 'structured')) {
+    reasons.push('missing_sections')
+  }
+  return { citationHitRate, pointerHitRate, hallucinatedPointerRate, missingSectionRate, pendingCloseRate, verifiableEvidenceRate, blockedByAudit: reasons.length > 0, reasons }
 }
 
 /**
@@ -988,6 +1051,7 @@ export function toDebateRound(
   builderRelayChars = 0,
   exists?: (p: string) => boolean,
   parseMetaOverride?: { builder: RoundParseMeta; challenger: RoundParseMeta },
+  prevRound?: DebateRound,
 ): DebateRound {
   const currCombined = [builderOut, challengerOut].join('\n\n')
   // v4:新增判定优先只看双方「本轮变化」段(整篇找信号词永远命中)。
@@ -1002,7 +1066,7 @@ export function toDebateRound(
   const bUsable = isControlUsable(bCtl)
   const cUsable = isControlUsable(cCtl)
   const pendingItems = pendingTexts(cCtl.control)
-  return {
+  const record: DebateRound = {
     round,
     builderAnswer: bUsable ? bCtl.control.answer : parseAnswer(builderOut),
     builderAgree: bUsable ? bCtl.control.agree : parseAgree(builderOut),
@@ -1026,6 +1090,8 @@ export function toDebateRound(
     challengerControl: cCtl.control,
     parseMeta: parseMetaOverride ?? { builder: bCtl.meta, challenger: cCtl.meta },
   }
+  record.metrics = computeRoundMetrics(record, prevRound)
+  return record
 }
 
 /** 由一轮记录判共识收敛(双方显式 agree 且归一化答案一致)。 */
@@ -1067,17 +1133,21 @@ export function evaluateStopDecision(rounds: DebateRound[], maxRounds: number): 
   if (!last) return null
   const agreed = roundConverged(last)
   const gates = evaluateStopGates(rounds, maxRounds)
+  const auditBlocked = last.metrics?.blockedByAudit === true
+  const prevAuditBlocked = rounds.length >= 2 ? rounds[rounds.length - 2]?.metrics?.blockedByAudit === true : false
   if (rounds.length < 2) {
     // S29: first round may align but must not be reported as converged.
     if (agreed) return 'framework_aligned'
+    if (auditBlocked) return 'evidence_insufficient'
     return isSaturated(rounds) ? 'saturation' : null
   }
   if (agreed) {
-    // S29 convergence gate: min rounds + answers aligned + no high-priority pending + one no-material-change round.
-    // audit thresholds are enforced progressively (S30 adds audit gates / evidence_insufficient).
+    // S29/S30 convergence gate.
+    if (auditBlocked) return prevAuditBlocked ? 'evidence_insufficient' : 'framework_aligned'
     if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared && gates.noMaterialChange) return 'convergence'
     return 'framework_aligned'
   }
+  if (auditBlocked && prevAuditBlocked) return 'evidence_insufficient'
   if (isSaturated(rounds)) return 'saturation'
   if (rounds.length >= maxRounds) return 'maxRounds'
   return null
@@ -1130,6 +1200,7 @@ export function evaluateStopGates(rounds: DebateRound[], maxRounds: number): Sto
   if (!answersAligned) unmet.push('answers_aligned')
   if (!highPriorityPendingCleared) unmet.push('high_priority_pending_cleared')
   if (!noMaterialChange) unmet.push('no_material_change_round')
+  if (last?.metrics?.blockedByAudit) unmet.push(...(last.metrics.reasons.length > 0 ? last.metrics.reasons : ['audit_blocked']))
   void maxRounds
   return { minRoundsMet, agreed, answersAligned, highPriorityPendingCleared, noMaterialChange, unmet }
 }

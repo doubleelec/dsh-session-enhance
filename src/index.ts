@@ -447,8 +447,16 @@ export function focusBlockOf(session: DebateSession): string {
   const items = last?.pendingItems
   const defs = settledDefsOf(session)
   const settled = settledItemsOfSession(session)
-  if ((!items || items.length === 0) && defs.length === 0 && settled.length === 0) return ''
-  return formatPendingFocus(items ?? [], defs, settled)
+  const base = ((!items || items.length === 0) && defs.length === 0 && settled.length === 0) ? '' : formatPendingFocus(items ?? [], defs, settled)
+  const reasons = last?.metrics?.blockedByAudit ? (last.metrics.reasons ?? []) : []
+  if (reasons.length === 0) return base
+  const hint = [
+    `审计补证要求(本轮优先):上一轮命中审计门(${reasons.join(', ')})。`,
+    `- 只补可核验证据/出处/缺段,不要改写已锁存判据。`,
+    `- 指针必须可定位;无法核验的写“待验证”,不得假装已证实。`,
+    `- 若无新增证据,明确说明阻塞原因。`,
+  ].join('\n')
+  return [base, hint].filter((s) => s.trim() !== '').join('\n\n')
 }
 
 /**
@@ -2066,7 +2074,7 @@ export function recordRoundAndJudge(
   const prevCombined = round === 1
     ? [lastBy(session, 'builder', 0), lastBy(session, 'challenger', 0)].join('\n\n')
     : [lastBy(session, 'builder', round - 1), lastBy(session, 'challenger', round - 1)].join('\n\n')
-  const record = toDebateRound(round, builderOut, challengerOut, prevCombined, builderRelayChars, exists, (session as any)._lastParseMeta)
+  const record = toDebateRound(round, builderOut, challengerOut, prevCombined, builderRelayChars, exists, (session as any)._lastParseMeta, session.rounds[session.rounds.length - 1])
   ;(session as any)._lastParseMeta = undefined
   session.rounds.push(record)
   return evaluateStopDecision(session.rounds, session.config.maxRounds)
