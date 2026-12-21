@@ -102,7 +102,7 @@ export function holdRoundTextOf(
   session: {
     id: string
     status: DebateStatus
-    config?: { auto?: { question?: string } | null }
+    config?: { auto?: { question?: string } | null; maxRounds?: number }
     rounds?: Array<{ round: number; builderAgree: boolean; challengerAgree: boolean; builderAnswer: string; challengerAnswer: string }>
     transcript?: Array<{ role: string; round: number; text: string }>
   },
@@ -111,10 +111,6 @@ export function holdRoundTextOf(
 ): string {
   const q = session.config?.auto?.question
   const what = q !== undefined && q !== '' ? `「${q}」` : `会话 ${session.id}`
-  const clipped = (t: string, n: number): string => {
-    const s = (t ?? '').trim().split('\n')[0] ?? ''
-    return s.length > n ? `${s.slice(0, n - 1)}…` : s
-  }
   if (opening) {
     const tx = Array.isArray(session.transcript) ? session.transcript : []
     const findLast = (role: string): string => {
@@ -124,24 +120,23 @@ export function holdRoundTextOf(
       }
       return ''
     }
-    const b = clipped(findLast('builder'), 60)
-    const c = clipped(findLast('challenger'), 60)
+    const clipped = (t: string, n: number): string => {
+      const s = (t ?? '').trim().split('\n')[0] ?? ''
+      return s.length > n ? `${s.slice(0, n - 1)}…` : s
+    }
+    const b = clipped(findLast('builder'), 80)
+    const c = clipped(findLast('challenger'), 80)
     return [
       `开题已出${what}(双方互盲,立场已铺开):`,
       `建构者: ${b !== '' ? b : '(见面板 transcript)'}`,
       `挑战者: ${c !== '' ? c : '(见面板 transcript)'}`,
-      '请先把这段开题小结原样发到会话区（普通回复，不要用命令），再调用 hold 等第 1 轮(waitRound 填 0)。',
+      '系统已镜像开题小结到会话区。请直接调用 hold 等第 1 轮（waitRound 填 0），不要输出文字。',
     ].join('\n')
   }
   const rounds = Array.isArray(session.rounds) ? session.rounds : []
   const rec = rounds.find((r) => r.round === round)
-  if (!rec) {
-    return [
-      `第 ${round} 轮刚结束${what},但本轮判定记录缺失(见面板 transcript)。`,
-      `请先把“第 ${round} 轮已结束，详情见面板 transcript”作为普通回复发到会话区，再调用 hold 等下一轮(waitRound 填 ${round})。若工具直接返回终局文案，照终局收尾。`,
-    ].join('\n')
-  }
-  return roundMirrorText(session as any, round) + `\n\n请先把以上第 ${round} 轮小结原样发到会话区（普通回复，不要用命令），再调用 hold 等下一轮(waitRound 填 ${round})。若工具直接返回终局文案，照终局收尾。`
+  const line = rec ? holdRoundLineOf(rec) : `R${round} （记录缺失，详见面板 transcript）`
+  return `第 ${round} 轮已完成${what}：${line}\n系统已镜像详细小结到会话区。请直接调用 hold 等下一轮（waitRound 填 ${round}），不要输出文字。若返回终局文案，照终局收尾。`
 }
 
 /** hold 返回文案(纯函数,给模型一个可讲的收尾,不灌全文)。
@@ -1666,6 +1661,7 @@ export async function runHostDebate(
       const roundNo = r
       const roundRec = session.rounds[session.rounds.length - 1]
       if (roundRec) {
+        // 统一折叠 notice（稳定可见，不依赖模型是否转发）。
         mirror(parent, session, roundMirrorText(session, roundNo))
       }
       if (verdict === 'framework_aligned') {
@@ -1748,8 +1744,8 @@ export async function runHostDebate(
     }
     setProgress(session, '已完成')
     session.status = 'done'
-    // 会话区兜底总结：即使前台 hold 未转发，也保证用户能看到一条结论。
-    mirror(parent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 10).join('\n')}${debugTailOf(session)}`)
+    // 会话区兜底总结：统一折叠 notice（稳定可见，不依赖模型是否转发）。
+    mirror(parent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 16).join('\n')}${debugTailOf(session)}`)
     // 结论文档(ADR-0019):先落盘再报路径。
     // 顺序不能反——路径先说出口而文件其实没写成,比不报路径更糟。
     const rel = await writeReport(session)

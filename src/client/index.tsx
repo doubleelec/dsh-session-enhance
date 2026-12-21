@@ -580,6 +580,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       if (s.status === 'done' || s.status === 'failed' || s.status === 'stopped') {
         if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
         if (s.status === 'failed') setError(s.error ?? 'failed')
+        setMinimized(true)
       }
     } catch (e) {
       setError(String(e))
@@ -800,7 +801,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 最小化胶囊:只占右下角一条,轮询不停,点恢复回到完整窗口。
   // 占位态(ADR-0027)也露半句:真跑验证第 2 步不用展开面板就能看"已起/未拉起"。
   if (minimized) {
-    const miniLabel = status === 'running' ? tr('minimized.running') : status === 'done' ? tr('minimized.done') : tr(`st.${status}`)
+    const ended = status === 'done' || status === 'failed' || status === 'stopped'
+    const miniLabel = status === 'running' ? tr('minimized.running') : ended ? tr('minimized.done') : tr(`st.${status}`)
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
     const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
     const onMiniPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
@@ -837,19 +839,28 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       ? { left: miniPos.x, top: miniPos.y, right: 'auto', bottom: 'auto' }
       : {}
     return (
-      <button
-        className={C('dshe-mini')}
-        style={miniStyle}
-        onClick={() => { if (miniMovedRef.current) { miniMovedRef.current = false; return } setMinimized(false) }}
-        onPointerDown={onMiniPointerDown}
-        onPointerMove={onMiniPointerMove}
-        onPointerUp={onMiniPointerUp}
-        title={miniTitle}
-        aria-label={tr('btn.restore')}
-      >
-        <span className={C(status === 'running' ? 'dot-live' : 'dot-done')} />
-        <span>⚔ {miniLabel}</span>
-      </button>
+      <div className={C('dshe-mini')} style={miniStyle} title={miniTitle} aria-label={tr('btn.restore')}>
+        <button
+          type="button"
+          className={C('dshe-mini-main')}
+          onClick={() => { if (miniMovedRef.current) { miniMovedRef.current = false; return } setMinimized(false) }}
+          onPointerDown={onMiniPointerDown}
+          onPointerMove={onMiniPointerMove}
+          onPointerUp={onMiniPointerUp}
+        >
+          <span className={C(status === 'running' ? 'dot-live' : 'dot-done')} />
+          <span>⚔ {miniLabel}</span>
+        </button>
+        {ended && (
+          <button
+            type="button"
+            className={C('dshe-mini-close')}
+            onClick={(e) => { e.stopPropagation(); props.onClose() }}
+            aria-label={tr('btn.close')}
+            title={tr('btn.close')}
+          >✕</button>
+        )}
+      </div>
     )
   }
   const overlayStyle: React.CSSProperties = fullscreen
@@ -978,20 +989,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
                 {/* S17 一键双停:连发起会话的 turn 一起停(用户刚说的话留着)。 */}
                 <button className={C('dshe-stop')} onClick={() => { void interrupt() }} disabled={status === 'polling'} title={tr('btn.interruptTip')}>{tr('btn.interrupt')}</button>
               </>
-            : <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>}
+            : (status === 'done' || status === 'failed' || status === 'stopped')
+              ? <button className={C('dshe-start')} onClick={() => setMinimized(true)}>收起</button>
+              : <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>}
           <span className={C('dshe-status')}>{tr(`st.${status}`)}</span>
         </div>
-        {/* 跟局:本局 id(建单自动填);旧局 id 可手动粘贴回来重看。宿主重启后旧局不再作废——
-            host 启动时会把磁盘上的整局记录装回内存(ADR-0019),所以粘贴旧 id 仍能取到结论。 */}
-        {(status === 'idle' || status === 'polling' || status === 'stopped') && (
-          <div className={C('dshe-field')}>
-            <span>会话 id</span>
-            <input type="text" value={followId} onChange={(e) => setFollowId(e.target.value)} placeholder="se-…(本局自动填,旧局可粘贴)" />
-            <div className={C('dshe-actions')}>
-              <button className={C('dshe-start')} onClick={() => { void follow(followId) }} disabled={followId.trim() === ''}>跟局看实况</button>
-            </div>
-          </div>
-        )}
         {sessionId !== null && status === 'done' && turns.length > 0 && (
           <div className={C('dshe-field')}>
             <span>{tr('draft.hint')}</span>

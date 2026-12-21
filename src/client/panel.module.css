@@ -763,19 +763,44 @@
   border: 1px solid var(--dsw-alias-border-inverted, rgba(128,128,128,.28));
   color: var(--dsw-alias-label-primary, #e8e8e8);
   box-shadow: var(--dsw-alias-shadow-lv3, 0 12px 40px rgba(0, 0, 0, 0.18));
-  cursor: grab;
   font-size: 13px;
   z-index: 60;
   max-width: 40vw;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  touch-action: none;
-  user-select: none;
 }
 .dshe-mini:active {
-  cursor: grabbing;
 }
 .dshe-mini:hover {
   border-color: var(--dsw-alias-state-business-primary, #4176e6);
 }
+.dshe-mini-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  margin: 0;
+  cursor: grab;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+}
+.dshe-mini-main:active { cursor: grabbing; }
+.dshe-mini-close {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #bdbdbd);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 0 2px 6px;
+}
+.dshe-mini-close:hover { color: var(--dsw-alias-label-primary, #e8e8e8); }
