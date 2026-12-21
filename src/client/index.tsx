@@ -884,7 +884,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <button className={C('dshe-close')} onClick={props.onClose} aria-label={tr('btn.close')}>✕</button>
       </div>
       <div className={C('dshe-body')}>
-        <div className={C('dshe-note')}>{tr('auto.note')}</div>
         {/* 版本告警(v0.4):后台不是最新代码时明确说清楚,别让徽标骗人。 */}
         {versionWarn !== null && (
           <div className={C('dshe-verwarn')} role="alert">
@@ -913,7 +912,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
             onChange={(e) => setQuestion(e.target.value)}
             disabled={status === 'running'}
             rows={2}
-            placeholder="要辩的问题（可先开面板再写）"
+            placeholder="输入要辩的问题"
           />
         </div>
         <div className={C('dshe-field')}>
@@ -944,7 +943,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           <span>{tr('rounds.label')}</span>
           <input type="number" min={1} max={20} value={roundsText} placeholder="5(默认)" onChange={(e) => setRoundsText(e.target.value)} disabled={status === 'running'} />
         </div>
-        <div className={C('dshe-note')}>输入框写问题 → 点开始辩论即开(工作区自动取当前会话,不用填)。实况在本面板看,跑完点"复制成果地图"并回对话。</div>
         {resolved !== null && (
           <div className={C('dshe-resolved')}>
             <div><b>{tr('auto.question')}</b>{resolved.question}</div>
@@ -996,9 +994,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         </div>
         {sessionId !== null && status === 'done' && turns.length > 0 && (
           <div className={C('dshe-field')}>
-            <span>{tr('draft.hint')}</span>
             <div className={C('dshe-actions')}>
-              <button className={C('dshe-stop')} onClick={copyMap}>{copied ? tr('trigger.copied') : tr('trigger.copy')}</button>
+              <button className={C('dshe-stop')} onClick={copyMap} title={tr('draft.hint')}>{copied ? tr('trigger.copied') : tr('trigger.copy')}</button>
             </div>
           </div>
         )}
