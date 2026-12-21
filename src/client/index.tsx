@@ -656,7 +656,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         cwd: liveCwd,
       })
       if (!r.ok || !r.id) { setError(r.error ?? 'start failed'); return }
-      try { if (prefillQuestion.trim() !== '') clearDraftOnStart?.() } catch { /* 忽略 */ }
+      // 辩论已由面板/API 启动：清空输入框草稿，避免原问题留在输入框里被误当作排队消息发送。
+      try { clearDraftOnStart?.() } catch { /* 忽略 */ }
       prefillQuestion = ''
       prefillSid = ''
       // 建单成功即最小化:辩论是后台长任务,面板缩成右下角胶囊(带 running 绿点),
@@ -1212,11 +1213,10 @@ function InputEntry(props: { useInput?: (s: unknown) => unknown; inputActions?: 
           actions.setDraft(text)
         } catch { /* 忽略 */ }
       }
-      // 建单成功后不清草稿,走正常发送:用户那句以用户身份进会话日志,
-      // 会话区首条即用户原话(标题也自然取对),占位 followup 排第二。
-      // 发送成功宿主自己清草稿;失败则草稿还在,用户看得见,不吞话。
+      // 建单成功后清空输入框草稿：辩论已由面板/API 启动，输入框里原问题不应再作为排队用户消息发送。
+      // 会话标题/问题已由 hint 传给后端；若用户想把原话发进会话，可手动发送。
       clearDraftOnStart = () => {
-        try { actions.submit() } catch { /* 发送失败不拦建单,草稿留着 */ }
+        try { actions.setDraft('') } catch { /* 清空失败不拦建单 */ }
       }
     }
     return () => { bridgeInsert = null; clearDraftOnStart = null }

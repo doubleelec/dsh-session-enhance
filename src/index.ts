@@ -130,7 +130,7 @@ export function holdRoundTextOf(
       `开题已出${what}(双方互盲,立场已铺开):`,
       `建构者: ${b !== '' ? b : '(见面板 transcript)'}`,
       `挑战者: ${c !== '' ? c : '(见面板 transcript)'}`,
-      '你把开题小结(2-3 行:双方各什么主张)发到会话区,再调 hold 工具等第 1 轮(waitRound 填 0)。',
+      '请先把这段开题小结原样发到会话区（普通回复，不要用命令），再调用 hold 等第 1 轮(waitRound 填 0)。',
     ].join('\n')
   }
   const rounds = Array.isArray(session.rounds) ? session.rounds : []
@@ -138,14 +138,10 @@ export function holdRoundTextOf(
   if (!rec) {
     return [
       `第 ${round} 轮刚结束${what},但本轮判定记录缺失(见面板 transcript)。`,
-      `你发一条"第 ${round} 轮已结束,详情见面板"到会话区,再调 hold 工具等下一轮(waitRound 填 ${round})。若工具直接返回终局文案,照终局收尾。`,
+      `请先把“第 ${round} 轮已结束，详情见面板 transcript”作为普通回复发到会话区，再调用 hold 等下一轮(waitRound 填 ${round})。若工具直接返回终局文案，照终局收尾。`,
     ].join('\n')
   }
-  return [
-    `第 ${round} 轮小结${what}:`,
-    holdRoundLineOf(rec),
-    `你把这条小结发到会话区(照抄或 2-3 行复述),再调 hold 工具等下一轮(waitRound 填 ${round})。若工具直接返回终局文案,照终局收尾。`,
-  ].join('\n')
+  return roundMirrorText(session as any, round) + `\n\n请先把以上第 ${round} 轮小结原样发到会话区（普通回复，不要用命令），再调用 hold 等下一轮(waitRound 填 ${round})。若工具直接返回终局文案，照终局收尾。`
 }
 
 /** hold 返回文案(纯函数,给模型一个可讲的收尾,不灌全文)。
@@ -196,8 +192,9 @@ export function holdReturnTextOf(session: {
 export function holdPromptOf(sessionId: string, question?: string): string {
   const q = typeof question === 'string' && question.trim() !== '' ? `「${question.trim()}」` : null
   const head = q !== null ? `开放辩论${q}已在后台启动,会话 id 是 ${sessionId}。` : `开放辩论已在后台启动,会话 id 是 ${sessionId}。`
-  return `${head}请循环做一件事:调 ${HOLD_TOOL_NAME} 工具(sessionId 填 ${sessionId},waitRound 填你已见的轮次:首次 -1,开题小结后 0,第 N 轮小结后 N),不要输出别的,不要论证。`
-    + `每次返回分两种:一是某轮小结(开题/第 N 轮)——你把它发到会话区(照抄或 2-3 行复述,这是本轮在会话区的主节点),再调 hold 等下一轮;二是终局文案(辩论已结束/中止/失败)——照它收尾,本占位 turn 收。调用挂起期间=前台运行态。`
+  return `${head}请循环执行：调用 ${HOLD_TOOL_NAME}(sessionId=${sessionId}, waitRound=你已见轮次；首次-1，开题后0，第N轮后N)。`
+    + `工具返回后：若是“轮次小结/开题小结”，先把小结内容作为你的普通文字回复直接发到会话区（不要用 pwsh/echo/cat 等命令，不要只调工具不说话；可原样贴出），再调用 hold 等下一轮；`
+    + `若是“终局文案”（已结束/中止/失败），把终局内容作为普通文字回复发到会话区后结束本轮。不要自行辩论或补充观点。`
 }
 
 /** 后台 settlement 后收前台占位 turn(无僵尸):cancel 只停 turn,keepInbox 留住用户消息。
@@ -383,12 +380,39 @@ export function mirrorSourceOf(text: string): { kind: typeof MIRROR_SOURCE_KIND;
  * 文本带 ⚔ 辩论 前缀,问题提取时会被过滤,不污染后续提问。
  * 成功/失败都记数,不静默(面板可观测 mirrorCount/mirrorError)。
  */
+function canAppendSurfaceNotice(parent: ParentAgent): boolean {
+  try {
+    const snap = (parent.session as any)?.snapshotEvents
+    if (typeof snap !== 'function') return true
+    const events = snap.call(parent.session, 0) as Array<{ type?: unknown; surfaceOp?: unknown }> | undefined
+    if (!Array.isArray(events)) return true
+    let hasSystemHead = false
+    let hasSurface = false
+    for (const e of events) {
+      if (!e || typeof e !== 'object') continue
+      const t = (e as { type?: unknown }).type
+      if (t === 'system/message') { hasSystemHead = true; hasSurface = true }
+      else if (t === 'user/message' || t === 'assistant/message' || t === 'tool/result') { hasSurface = true }
+    }
+    // DSH v4 invariant: system/message requires a protected first surface head.
+    // If surface is empty, appending a user/message first would corrupt the log.
+    if (!hasSystemHead && !hasSurface) return false
+    return true
+  } catch {
+    return true
+  }
+}
+
 function mirror(parent: ParentAgent, session: DebateSession, text: string): void {
   if (!session.mirrorToChat) return
   try {
     const append = parent.session.append
     if (typeof append !== 'function') {
       session.mirrorError = 'no-append'
+      return
+    }
+    if (!canAppendSurfaceNotice(parent)) {
+      session.mirrorError = 'deferred:no-surface-head'
       return
     }
     append.call(parent.session, 'user/message', {
@@ -517,6 +541,63 @@ export function chatDigest(text: string, maxLines = 3): string {
   const answer = parseAnswer(text)
   const tail = answer !== '' ? `\n→ 当前答案:${answer}` : ''
   return `${head}${tail}`
+}
+
+/** 会话区调试/可观测尾巴：失败或镜像异常时给出可定位信息（不影响正常路径）。 */
+function debugTailOf(session: DebateSession): string {
+  const parts: string[] = []
+  if (session.errorRecord) parts.push(`error=${session.errorRecord.code}@${session.errorRecord.stage}`)
+  if (session.mirrorError) parts.push(`mirrorError=${session.mirrorError}`)
+  if (session.mirrorToChat === false) parts.push('mirrorToChat=false')
+  if (parts.length === 0) return ''
+  return `\n[调试] ${parts.join(' | ')}`
+}
+
+/** 轮次会话区摘要：给用户看的主信息（不是调试尾巴）。 */
+function roundMirrorText(session: DebateSession, round: number): string {
+  const rounds = Array.isArray((session as any).rounds) ? ((session as any).rounds as DebateRound[]) : []
+  const transcript = Array.isArray((session as any).transcript) ? ((session as any).transcript as Array<{ role: string; round: number; text: string }>) : []
+  const rec = rounds.find((r) => r.round === round) ?? rounds[rounds.length - 1]
+  const b = [...transcript].reverse().find((e) => e.role === 'builder' && e.round === round)?.text ?? ''
+  const c = [...transcript].reverse().find((e) => e.role === 'challenger' && e.round === round)?.text ?? ''
+  const clip = (s: string, n: number): string => {
+    const t = (s ?? '').replace(/\s+/g, ' ').trim()
+    return t.length > n ? `${t.slice(0, n - 1)}…` : t
+  }
+  const pickPoints = (text: string): string[] => {
+    const summary = sectionText(text, '结论摘要')
+    const src = (summary !== '' ? summary : text).split('\n').map((l) => l.trim()).filter(Boolean)
+    const out: string[] = []
+    for (const line of src) {
+      if (/^(主问题|判据|价值判断|agree|answer|待决清单)\s*[：:]/i.test(line)) continue
+      if (/^[-*]\s*$/.test(line)) continue
+      const clean = line.replace(/^[-*]\s*/, '').trim()
+      if (!clean) continue
+      out.push(clip(clean, 90))
+      if (out.length >= 2) break
+    }
+    return out
+  }
+  const bAns = rec?.builderAnswer?.trim() || parseAnswer(b)
+  const cAns = rec?.challengerAnswer?.trim() || parseAnswer(c)
+  const bPts = pickPoints(b)
+  const cPts = pickPoints(c)
+  const pending = rec?.pendingItems ?? []
+  const audit = rec?.metrics?.blockedByAudit ? `审计阻断(${(rec.metrics.reasons ?? []).join(',')})` : '审计通过'
+  const agree = rec?.builderAgree && rec?.challengerAgree ? '双方都同意当前答案' : (rec?.builderAgree || rec?.challengerAgree ? '仅一方表示同意' : '双方仍未达成一致')
+  const maxRounds = (session as any)?.config?.maxRounds
+  const lines: string[] = []
+  lines.push(`📍 第 ${round}${typeof maxRounds === 'number' ? `/${maxRounds}` : ''} 轮小结`)
+  if (rec) lines.push(`- 判定：${holdRoundLineOf(rec)}`)
+  lines.push(`- 状态：${agree}；${audit}`)
+  lines.push(`- 建构者立场：${clip(bAns || '(未提取到明确答案)', 120)}`)
+  for (const p of bPts) lines.push(`  - ${p}`)
+  lines.push(`- 挑战者立场：${clip(cAns || '(未提取到明确答案)', 120)}`)
+  for (const p of cPts) lines.push(`  - ${p}`)
+  if (pending.length > 0) lines.push(`- 未决项(${pending.length})：${pending.slice(0, 3).map((x) => clip(x, 40)).join('；')}${pending.length > 3 ? '…' : ''}`)
+  else lines.push('- 未决项：无（或未显式列出）')
+  if (bAns && cAns && normalizeAnswer(bAns) === normalizeAnswer(cAns)) lines.push('- 当前答案一致性：两边答案文本一致（仍需看停机门控是否真正收敛）')
+  return lines.join('\n')
 }
 
 /**
@@ -1400,7 +1481,7 @@ export async function runHostDebate(
     if (auto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
-    mirror(parent, session, `⚔ 辩论开始:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮,制图 ${session.config.synthesizer.model})。开题马上到,进度同步见面板。`)
+  mirror(parent, session, `⚔ 辩论开始:「${auto.question}」\n- 建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model}\n- 共 ${session.config.maxRounds} 轮，结束后会自动发总结\n- 过程每轮会同步小结（面板有完整 transcript）`)
     // 前台占位拉起(ADR-0027):对 parent followup 一条 hold 指令,idle 起 turn,running 只排队。
     // 模型照做调 hold 即进运行态;自建 parent 没有对话区可看,跳过;拉不起只降级,不拦辩论。
     // 跳过/失败都记 progress:面板能回答"为什么这局没起 turn",不用猜。
@@ -1528,6 +1609,9 @@ export async function runHostDebate(
       }
     }
     setProgress(session, `开题完成,进入第 1/${session.config.maxRounds} 轮交锋`)
+    const bOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'builder' && e.round === 0)?.text ?? '' : ''
+    const cOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'challenger' && e.round === 0)?.text ?? '' : ''
+    mirror(parent, session, `📌 开题完成（进入交锋）\n- 建构者: ${chatDigest(bOpen, 2)}\n- 挑战者: ${chatDigest(cOpen, 2)}`)
     // 按轮唤醒(ADR-0027):开题完成即唤醒一次(水位 0),让占位模型发开题主节点。
     // 唤醒失败不拦辩论——hold 侧水位已超已见会直接过,纯属早晚问题。
     try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦交锋 */ }
@@ -1579,6 +1663,11 @@ export async function runHostDebate(
       // 放判定之后、停机分支之前——convergence/saturation 的 break 也经过这里,
       // 模型先拿本轮小结发主节点,终局落定再拿结算文案收尾。
       try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦停机判定 */ }
+      const roundNo = r
+      const roundRec = session.rounds[session.rounds.length - 1]
+      if (roundRec) {
+        mirror(parent, session, roundMirrorText(session, roundNo))
+      }
       if (verdict === 'framework_aligned') {
         const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
         const unmet = gates.unmet.length > 0 ? ` 未满足: ${gates.unmet.join(', ')}` : ''
@@ -1643,7 +1732,7 @@ export async function runHostDebate(
           // 缺口年龄同理:从 transcript 原文现算,不猜不编;制图员写了摘要则不打扰原文。
           const decision = extractDecisionSummary(text)
           session.decisionSummary = decision !== '' ? `## ${DECISION_SECTION}\n${decision}` : buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-          mirror(parent, session, finalStatement(auto.question, session.decisionSummary))
+          mirror(parent, session, finalStatement(auto.question, session.decisionSummary) + debugTailOf(session))
         },
       })
     } catch (e) {
@@ -1654,18 +1743,20 @@ export async function runHostDebate(
       session.error = `synthesizer-failed:${rec.message}`
       session.errorRecord = rec
       session.decisionSummary = buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-      mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——先用判定数据兜底收尾,全文见面板 transcript。`)
-      mirror(parent, session, finalStatement(auto.question, session.decisionSummary))
+      mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——已用判定数据兜底收尾,全文见面板 transcript。${debugTailOf(session)}`)
+      mirror(parent, session, finalStatement(auto.question, session.decisionSummary) + debugTailOf(session))
     }
     setProgress(session, '已完成')
     session.status = 'done'
+    // 会话区兜底总结：即使前台 hold 未转发，也保证用户能看到一条结论。
+    mirror(parent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 10).join('\n')}${debugTailOf(session)}`)
     // 结论文档(ADR-0019):先落盘再报路径。
     // 顺序不能反——路径先说出口而文件其实没写成,比不报路径更糟。
     const rel = await writeReport(session)
     if (rel !== null) {
-      mirror(parent, session, `📄 结论文档已存:\`${rel}\`\n(工作区 ${session.config.targetCwd ?? '?'};对话区这条消息会被上下文压缩,文件不会——以后直接读这个文件就能拿回全文)`)
+      mirror(parent, session, `📄 结论文档已存:\`${rel}\`\n(工作区 ${session.config.targetCwd ?? '?'};对话区这条消息会被上下文压缩,文件不会——以后直接读这个文件就能拿回全文)${debugTailOf(session)}`)
     } else if (session.reportError !== null && session.reportError !== 'no-target-cwd') {
-      mirror(parent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。`)
+      mirror(parent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。${debugTailOf(session)}`)
     }
     await persist(ctx, session)
     // 前台占位收尾(ADR-0027):先唤醒 hold 等待者拿结算文案自我收尾,等一个宏任务
@@ -1686,15 +1777,18 @@ export async function runHostDebate(
     } catch { /* 收尾失败不掩盖辩论结果 */ }
     done()
   } catch (err) {
+    const p = parent as unknown as ParentAgent | undefined
     if (signal.aborted || (err instanceof Error && err.message === 'aborted')) {
       session.status = 'stopped'
       session.error = null
       session.errorRecord = null
+      if (p?.session) mirror(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。${debugTailOf(session)}`)
     } else {
       session.status = 'failed'
       const rec = classifyDebateError(err, computeDebateStage(session.rounds, session.status))
       session.error = rec.message
       session.errorRecord = rec
+      if (p?.session) mirror(p, session, `❌ 辩论失败（${rec.code}@${rec.stage}）：${rec.message}\n建议：${rec.action}${debugTailOf(session)}`)
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
     await persist(ctx, session)
