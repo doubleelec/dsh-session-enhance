@@ -130,13 +130,13 @@ export function holdRoundTextOf(
       `开题已出${what}(双方互盲,立场已铺开):`,
       `建构者: ${b !== '' ? b : '(见面板 transcript)'}`,
       `挑战者: ${c !== '' ? c : '(见面板 transcript)'}`,
-      '系统已镜像开题小结到会话区。请直接调用 hold 等第 1 轮（waitRound 填 0），不要输出文字。',
+      '开题小结已记录。请直接调用 hold 等第 1 轮(waitRound 填 0)，不要输出文字。',
     ].join('\n')
   }
   const rounds = Array.isArray(session.rounds) ? session.rounds : []
   const rec = rounds.find((r) => r.round === round)
   const line = rec ? holdRoundLineOf(rec) : `R${round} （记录缺失，详见面板 transcript）`
-  return `第 ${round} 轮已完成${what}：${line}\n系统已镜像详细小结到会话区。请直接调用 hold 等下一轮（waitRound 填 ${round}），不要输出文字。若返回终局文案，照终局收尾。`
+  return `第 ${round} 轮已完成${what}：${line}\n轮次小结已记录。请直接调用 hold 等下一轮(waitRound 填 ${round})，不要输出文字。若返回终局文案，照终局收尾。`
 }
 
 /** hold 返回文案(纯函数,给模型一个可讲的收尾,不灌全文)。
@@ -188,8 +188,7 @@ export function holdPromptOf(sessionId: string, question?: string): string {
   const q = typeof question === 'string' && question.trim() !== '' ? `「${question.trim()}」` : null
   const head = q !== null ? `开放辩论${q}已在后台启动,会话 id 是 ${sessionId}。` : `开放辩论已在后台启动,会话 id 是 ${sessionId}。`
   return `${head}请循环执行：调用 ${HOLD_TOOL_NAME}(sessionId=${sessionId}, waitRound=你已见轮次；首次-1，开题后0，第N轮后N)。`
-    + `工具返回后：若是“轮次小结/开题小结”，先把小结内容作为你的普通文字回复直接发到会话区（不要用 pwsh/echo/cat 等命令，不要只调工具不说话；可原样贴出），再调用 hold 等下一轮；`
-    + `若是“终局文案”（已结束/中止/失败），把终局内容作为普通文字回复发到会话区后结束本轮。不要自行辩论或补充观点。`
+    + `不要输出文字、不要复述小结、不要用命令；进度与小结由系统镜像到会话区。收到返回后继续调用 hold，直到返回终局文案后结束。`
 }
 
 /** 后台 settlement 后收前台占位 turn(无僵尸):cancel 只停 turn,keepInbox 留住用户消息。
