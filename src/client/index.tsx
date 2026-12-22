@@ -990,7 +990,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
             : (status === 'done' || status === 'failed' || status === 'stopped')
               ? <button className={C('dshe-start')} onClick={() => setMinimized(true)}>收起</button>
               : <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>}
-          <span className={C('dshe-status')}>{tr(`st.${status}`)}</span>
         </div>
         {sessionId !== null && status === 'done' && turns.length > 0 && (
           <div className={C('dshe-field')}>
@@ -1150,30 +1149,25 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
   } catch { /* store 不可用时按空处理 */ }
   const ready = true
   const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLSpanElement | null>(null)
   // 增强菜单:双入口共用草稿门(ADR-0028 反转 ADR-0025 可达性:空草稿整钮禁用)。
   // - 辩论:草稿是辩题起点,建单成功后清空输入框。
   // - 多仓任务:草稿是任务描述起点,TaskDialog 预填可改,草稿留给用户自己发。
   const openDebate = (): void => {
+    setMenu(false)
     // 草稿收进辩题起点(面板可改);草稿不清,留给用户自己发。
     // 空草稿也允许：进入面板后再输入题，不必先在输入框打字。
     prefillQuestion = draft.trim()
     prefillSid = typeof currentSid === 'string' ? currentSid : ''
     openPanel?.()
   }
-  const openTask = (): void => {
-    setMenu(false)
-    if (!ready) return
-    // 草稿收进任务描述起点(面板可改);草稿不清,留给用户自己发。
-    prefillTaskDesc = draft.trim()
-    openTaskPanel?.()
-  }
   useEffect(() => {
     if (!menu) return
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') setMenu(false) }
     // 失焦关闭:点菜单容器外面就关(输入框打字不触发 pointerdown,另由草稿变化关)。
     const onDown = (e: PointerEvent): void => {
-      const el = (e.target as Element | null)?.closest?.(`.${styles['dshe-enhance'] ?? 'dshe-enhance'}`)
-      if (!el) setMenu(false)
+      const root = menuRef.current
+      if (root && e.target instanceof Node && !root.contains(e.target)) setMenu(false)
     }
     document.addEventListener('keydown', onKey)
     document.addEventListener('pointerdown', onDown)
@@ -1189,13 +1183,20 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
     }
   })
   return (
-    <span className={C('dshe-enhance')}>
+    <span className={C('dshe-enhance')} ref={menuRef}>
       <button
         type="button"
         className={C('dshe-dockbtn')}
-        title="创建辩论:输入框有内容时自动带入题,面板里仍可改;空输入也能打开面板直接写题"
-        onClick={openDebate}
-      ><span>⚔ 辩论</span></button>
+        title="会话增强"
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        onClick={() => setMenu((v) => !v)}
+      ><span>会话增强</span></button>
+      {menu && (
+        <div className={C('dshe-menu')} role="menu" aria-label="会话增强">
+          <button type="button" className={C('dshe-menuitem')} role="menuitem" onClick={openDebate}>辩论</button>
+        </div>
+      )}
     </span>
   )
 }
