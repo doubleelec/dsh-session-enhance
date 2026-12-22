@@ -1905,20 +1905,15 @@ describe('ADR-0027 前台占位 hold', () => {
       sessions.delete(s.id)
     }
   })
-  it('mirrorSourceOf:plugin 自有 kind notice,不冒充用户;summary 取首行超限截断', () => {
+  it('mirrorSourceOf:plugin 自有 kind(非 notice 折叠态),不冒充用户', () => {
     expect(MIRROR_SOURCE_KIND).toBe('plugin:dsh-session-enhance')
     expect(MIRROR_SUMMARY_MAX).toBe(120)
     const s1 = mirrorSourceOf('⏳ 建构者开写中(单线)…')
-    expect(s1).toEqual({ kind: 'plugin:dsh-session-enhance', form: 'notice', summary: '⏳ 建构者开写中(单线)…' })
+    expect(s1).toEqual({ kind: 'plugin:dsh-session-enhance' })
     expect(s1.kind).not.toBe('user')
+    expect((s1 as any).form).toBeUndefined()
     // v4 拒收裸 plugin 包装:kind 里不再带 plugin 字段。
     expect('plugin' in s1).toBe(false)
-    const long = `${'x'.repeat(200)}\n第二行`
-    const s2 = mirrorSourceOf(long)
-    expect(s2.summary.length).toBeLessThanOrEqual(120)
-    expect(s2.summary.endsWith('…')).toBe(true)
-    expect(s2.summary).not.toContain('第二行')
-    expect(mirrorSourceOf('').summary).toBe('')
   })
   it('closePlaceholderTurn:cancel 只停 turn,keepInbox 留消息;无 parent 不炸;没拉起不收', () => {
     const calls: unknown[][] = []

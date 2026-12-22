@@ -347,17 +347,16 @@ async function pointerExistsFn(cwd: string | undefined): Promise<((p: string) =>
  * 未登记的老三方插件名按 `plugin:<名>` 原样保留(见 dsh-session-format-v3-to-v4 producerKind),
  * `plugin` 字段去掉,不再走 { kind:'plugin', plugin } 旧包装。 */
 export const MIRROR_SOURCE_KIND = 'plugin:dsh-session-enhance' as const
-/** notice 摘要上限(dsh-llm CONTEXT_SUMMARY_MAX_CHARS,120 字)。 */
+/** 兼容旧测试/旧调用点：notice 摘要上限常量（当前 mirror 不再使用 notice form）。 */
 export const MIRROR_SUMMARY_MAX = 120 as const
 
 /**
- * 镜像消息 source 构造(纯函数,单测锁身份:plugin:dsh-session-enhance notice,不冒充用户说话)。
- * summary 取首行、超限截断(notice 要求一行说明)。
+ * 镜像消息 source 构造(纯函数)。
+ * 关键：不使用 notice form，避免 DSH 会话区把开题/轮次小结/总结折叠成“上下文注入”。
+ * 仍保持 plugin 自有 kind，避免冒充用户消息。
  */
-export function mirrorSourceOf(text: string): { kind: typeof MIRROR_SOURCE_KIND; form: 'notice'; summary: string } {
-  const firstLine = text.split('\n')[0] ?? ''
-  const summary = firstLine.length > MIRROR_SUMMARY_MAX ? `${firstLine.slice(0, MIRROR_SUMMARY_MAX - 1)}…` : firstLine
-  return { kind: MIRROR_SOURCE_KIND, form: 'notice', summary }
+export function mirrorSourceOf(_text: string): { kind: typeof MIRROR_SOURCE_KIND } {
+  return { kind: MIRROR_SOURCE_KIND }
 }
 
 /**
@@ -365,12 +364,8 @@ export function mirrorSourceOf(text: string): { kind: typeof MIRROR_SOURCE_KIND;
  * 直接 session.append('user/message', …, { surfaceOp: 'append' }):
  * 对话区即时可见,但只是日志追加,不进 inbox、不开 turn、不唤醒模型——纯直播,不干扰。
  * assistant/message 在空闲会话里写不进去(invariant 要求 open turn/step),所以用 user/message。
- * 身份必须是 plugin:dsh-session-enhance notice(v4 生产者自己的 kind),不能冒充 kind:'user':
- * role 层只有 user/assistant 两种,但 GUI 按 source.kind 区分渲染——kind:'user' 会被当成
- * 用户自己说的话(2026-10-30 实测:进度行顶着用户身份出现)。裸 kind:'plugin' 是 v3 已退役
- * 包装语法,v4 校验直接拒收(同日实测:format v4 message requires a producer-owned source
- * kind)——所以用 `plugin:<名>` 自有 kind + form:'notice'。notice 另带 summary(≤120 字),
- * "一行说明,不用展开整行",正好是直播行的样子。
+ * 身份必须是 plugin:dsh-session-enhance 自有 kind(v4 生产者自己的 kind),不能冒充 kind:'user'。
+ * 这里刻意不带 form:'notice'：notice 会被 DSH UI 折叠，用户要求开题/轮次小结/总结直接可见。
  * 文本带 ⚔ 辩论 前缀,问题提取时会被过滤,不污染后续提问。
  * 成功/失败都记数,不静默(面板可观测 mirrorCount/mirrorError)。
  */
