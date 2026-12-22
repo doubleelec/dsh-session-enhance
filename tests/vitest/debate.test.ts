@@ -1803,6 +1803,8 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(holdReturnTextOf({ id: 'se-1', status: 'done', config: { auto: { question: '上 K8s?' } } })).toContain('已结束')
     expect(holdReturnTextOf({ id: 'se-1', status: 'stopped' })).toContain('已中止')
     expect(holdReturnTextOf({ id: 'se-1', status: 'failed' })).toContain('已失败')
+    expect(holdReturnTextOf({ id: 'se-1', status: 'stopped' })).toContain('普通文字回复')
+    expect(holdReturnTextOf({ id: 'se-1', status: 'done' })).toContain('普通文字回复')
   })
   it('holdReturnTextOf:done 带轮次小结 + 结论(会话区主节点),超限截断', () => {
     const text = holdReturnTextOf({
@@ -1845,6 +1847,9 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(p).toContain('waitRound')
     expect(p).toContain('会话区')
     expect(p).toContain('终局')
+    // 会话区可见性:明确要求模型把小结作为普通文字回复发出(不折叠的 assistant 消息)。
+    expect(p).toContain('普通文字回复')
+    expect(p).not.toContain('不要输出文字')
   })
   it('holdRoundLineOf/holdRoundTextOf:按轮小结与终局行格式同形,不灌全文', () => {
     const rec = { round: 2, builderAgree: true, challengerAgree: true, builderAnswer: '都不补', challengerAnswer: '都不补' }
@@ -1855,6 +1860,7 @@ describe('ADR-0027 前台占位 hold', () => {
     const rt = holdRoundTextOf({ id: 'se-1', status: 'running', rounds: [rec] }, 2, false)
     expect(rt).toContain('R2 ✅双方一致: 都不补')
     expect(rt).toContain('waitRound 填 2')
+    expect(rt).toContain('普通文字回复')
     // 开题文案:transcript 首段拼底料,指引等第 1 轮。
     const ot = holdRoundTextOf({
       id: 'se-1', status: 'running',
@@ -1867,6 +1873,7 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(ot).toContain('建构主张 A')
     expect(ot).toContain('挑战主张 B')
     expect(ot).toContain('waitRound 填 0')
+    expect(ot).toContain('普通文字回复')
     // 缺记录不炸,退化为面板指引 + 续调。
     const miss = holdRoundTextOf({ id: 'se-1', status: 'running', rounds: [] }, 3, false)
     expect(miss).toContain('面板')
