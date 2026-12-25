@@ -71,6 +71,47 @@ declare module 'cordis' {
  */
 export const HOLD_TOOL_NAME = 'debate_hold_foreground'
 
+/**
+ * 终局 hold 唤醒后给占位模型的收尾窗口(ms)。
+ * 实测:最后一轮结算与整局 done 只差几十毫秒,setTimeout(0) cancel 会紧咬在
+ * hold 的 tool/result 之后,模型还没来得及把第 N 轮小结/终局文案发成 assistant
+ * 正文,turn 就被标成 aborted(user),会话区只剩折叠的 mirror 行。
+ * 留一段窗口让模型走完「发文字 → 再调 hold 拿终局 → 发终局」这两跳;
+ * 用户点停走 /api/interrupt 直接 cancel,不依赖这里的延迟。
+ */
+export const HOLD_SETTLEMENT_GRACE_MS = 20_000 as const
+
+/** 纯函数:一次 hold 唤醒后是否还该等模型发下一跳正文(避免无等待者时空等)。 */
+export function shouldWaitHoldReply(waitersWoken: number): boolean {
+  return waitersWoken > 0
+}
+
+/**
+ * 排一次占位 turn 收尾:有 hold 等待者被唤醒时给模型一段发文字的窗口,
+ * 否则沿用原来的一个宏任务。cancel 失败只留痕,不掩盖辩论结果。
+ */
+export function schedulePlaceholderClose(
+  parent: unknown,
+  session: { parentSid: string | null; placeholderRaised?: boolean },
+  waitForHoldReply: boolean,
+): { scheduled: boolean; delayMs: number } {
+  if (session.placeholderRaised === false || !session.parentSid) return { scheduled: false, delayMs: 0 }
+  const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
+  if (!p || typeof p.cancel !== 'function') return { scheduled: false, delayMs: 0 }
+  const delayMs = waitForHoldReply ? HOLD_SETTLEMENT_GRACE_MS : 0
+  const doClose = (): void => {
+    try { closePlaceholderTurn(parent, session) } catch { /* 收尾失败不掩盖辩论结果 */ }
+  }
+  try {
+    if (typeof setTimeout === 'function') { setTimeout(doClose, delayMs); return { scheduled: true, delayMs } }
+    doClose()
+    return { scheduled: false, delayMs: 0 }
+  } catch {
+    doClose()
+    return { scheduled: false, delayMs: 0 }
+  }
+}
+
 /** hold 是否该返回:辩论不在 running 即结算态(done/failed/stopped 任一)。纯函数,可单测。 */
 export function shouldHoldResolve(status: DebateStatus): boolean {
   return status !== 'running'
@@ -205,6 +246,25 @@ export function closePlaceholderTurn(parent: unknown, session: { parentSid: stri
     if (!session.parentSid) return { closed: false, reason: 'no-parent-sid' }
     const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
     if (!p || typeof p.cancel !== 'function') return { closed: false, reason: 'no-cancel' }
+    // 若前台会话里还有本局未完成的 hold 工具链(最后一条 assistant 消息仅是工具调用,
+    // 没有普通文字正文),说明模型还没把轮次/终局小结发出来——此时不抢跑 cancel。
+    // 超时兜底由 schedulePlaceholderClose 的延迟负责,避免永久挂住 turn。
+    try {
+      const sess = (parent as { session?: { snapshotEvents?: (from?: number) => unknown } })?.session
+      if (sess && typeof sess.snapshotEvents === 'function') {
+        const evs = sess.snapshotEvents.call(sess, 0) as Array<{ type?: unknown; data?: unknown }> | undefined
+        if (Array.isArray(evs)) {
+          const last = [...evs].reverse().find((e) => e && e.type === 'assistant/message')
+          const msg = (last?.data as { message?: { content?: unknown[] } } | undefined)?.message
+          const blocks = Array.isArray(msg?.content) ? (msg.content as unknown[]) : []
+          const isText = (c: unknown): boolean => typeof c === 'object' && c !== null && (c as { type?: unknown }).type === 'text' && String((c as { text?: unknown }).text ?? '').trim() !== ''
+          const isHoldCall = (c: unknown): boolean => typeof c === 'object' && c !== null && (c as { type?: unknown }).type === 'tool-call' && String((c as { name?: unknown }).name ?? '') === HOLD_TOOL_NAME
+          const text = blocks.some(isText)
+          const tool = blocks.some(isHoldCall)
+          if (tool && !text) return { closed: false, reason: 'hold-tool-pending' }
+        }
+      }
+    } catch { /* 读不到就按正常收尾走 */ }
     p.cancel({ kind: 'user' }, { keepInbox: true })
     return { closed: true, reason: null }
   } catch (e) {
@@ -1750,22 +1810,14 @@ export async function runHostDebate(
       mirror(parent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。${debugTailOf(session)}`)
     }
     await persist(ctx, session)
-    // 前台占位收尾(ADR-0027):先唤醒 hold 等待者拿结算文案自我收尾,等一个宏任务
-    // 再 cancel 收 turn——同 tick 内 cancel 会把 hold 的 tool call 记成 aborted
-    // (2026-10-30 实测:辩论正常 done,GUI 却显示"工具调用失败")。
-    try {
-      notifyHoldSettled(session.id)
-      const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
-      if (session.placeholderRaised !== false && session.parentSid && p && typeof p.cancel === 'function') {
-        const doClose = (): void => {
-          try { closePlaceholderTurn(parent, session) } catch { /* 收尾失败不掩盖辩论结果 */ }
-        }
-        try {
-          if (typeof setTimeout === 'function') setTimeout(doClose, 0)
-          else doClose()
-        } catch { doClose() }
-      }
-    } catch { /* 收尾失败不掩盖辩论结果 */ }
+    // 前台占位收尾(ADR-0027):先唤醒 hold 等待者拿结算文案自我收尾,再留一段窗口
+    // 等模型把「第 N 轮小结 / 终局文案」发成 assistant 正文后 cancel 收 turn。
+    // 同 tick cancel 会把 hold 的 tool call 记成 aborted(2026-10-30 实测),
+    // 而 setTimeout(0) 在按轮唤醒的终局双跳里仍会抢在模型发文字前掐断 turn
+    // (2026-12-25 实测:第 5 轮与终局只剩折叠 mirror 行)。
+    // 用户点停走 /api/interrupt 直接 cancel,不依赖这里的延迟。
+    const woken = notifyHoldSettled(session.id)
+    schedulePlaceholderClose(parent, session, shouldWaitHoldReply(woken))
     done()
   } catch (err) {
     const p = parent as unknown as ParentAgent | undefined
@@ -1783,21 +1835,10 @@ export async function runHostDebate(
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
     await persist(ctx, session)
-    // 前台占位收尾(ADR-0027):中止也是 settlement,唤醒 hold(持 turn 者拿 stopped 文案收)后再 cancel 收 turn,不留僵尸。
-    // 同样让一个宏任务:用户点的停,hold 的 aborted 是真实的,但 cancel 本身不再抢 tool call 的结算显示。
-    try {
-      notifyHoldSettled(session.id)
-      const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
-      if (session.placeholderRaised !== false && session.parentSid && p && typeof p.cancel === 'function') {
-        const doClose = (): void => {
-          try { closePlaceholderTurn(parent, session) } catch { /* 收尾失败不掩盖落盘结果 */ }
-        }
-        try {
-          if (typeof setTimeout === 'function') setTimeout(doClose, 0)
-          else doClose()
-        } catch { doClose() }
-      }
-    } catch { /* 收尾失败不掩盖落盘结果 */ }
+    // 前台占位收尾(ADR-0027):中止也是 settlement,唤醒 hold 后同样给模型一点窗口
+    // 发 stopped/failed 文案,避免 cancel 抢掉最后的 assistant 正文。
+    const woken = notifyHoldSettled(session.id)
+    schedulePlaceholderClose(parent, session, shouldWaitHoldReply(woken))
     done()
   } finally {
     if (single) {

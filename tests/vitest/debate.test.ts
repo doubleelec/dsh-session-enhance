@@ -52,7 +52,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, MIRROR_SOURCE_KIND, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, shouldWaitHoldReply, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, MIRROR_SOURCE_KIND, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -1931,6 +1931,34 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(closePlaceholderTurn(null, { parentSid: 'p1' })).toEqual({ closed: false, reason: 'no-cancel' })
     expect(closePlaceholderTurn(parent, { parentSid: 'p1', placeholderRaised: false })).toEqual({ closed: false, reason: 'never-raised' })
     expect(calls).toEqual([[{ kind: 'user' }, { keepInbox: true }]])
+  })
+  it('终局收尾:有 hold 等待者被唤醒时留出发文字窗口,无等待者沿用 0ms', () => {
+    expect(shouldWaitHoldReply(0)).toBe(false)
+    expect(shouldWaitHoldReply(1)).toBe(true)
+    expect(HOLD_SETTLEMENT_GRACE_MS).toBeGreaterThan(0)
+    const calls: unknown[][] = []
+    const parent = { cancel: (...a: unknown[]) => { calls.push(a) } }
+    const sess = { parentSid: 'p1', placeholderRaised: true }
+    expect(schedulePlaceholderClose(parent, sess, true)).toEqual({ scheduled: true, delayMs: HOLD_SETTLEMENT_GRACE_MS })
+    expect(calls).toEqual([])
+    expect(schedulePlaceholderClose(parent, sess, false).delayMs).toBe(0)
+    expect(schedulePlaceholderClose(parent, { ...sess, placeholderRaised: false }, true).scheduled).toBe(false)
+  })
+  it('closePlaceholderTurn:最后一条 assistant 仅调 hold 未发正文时不抢跑 cancel', () => {
+    const calls: unknown[][] = []
+    const makeParent = (content: unknown[]) => ({
+      cancel: (...a: unknown[]) => { calls.push(a) },
+      session: { snapshotEvents: () => [{ type: 'assistant/message', data: { message: { content } } }] },
+    })
+    const holdOnly = makeParent([{ type: 'tool-call', name: HOLD_TOOL_NAME, arguments: '{}' }])
+    expect(closePlaceholderTurn(holdOnly, { parentSid: 'p1' })).toEqual({ closed: false, reason: 'hold-tool-pending' })
+    expect(calls).toEqual([])
+    const withText = makeParent([
+      { type: 'text', text: '辩论已结束。' },
+      { type: 'tool-call', name: HOLD_TOOL_NAME, arguments: '{}' },
+    ])
+    expect(closePlaceholderTurn(withText, { parentSid: 'p1' })).toEqual({ closed: true, reason: null })
+    expect(calls).toHaveLength(1)
   })
   it('waitFor/notify:running 挂起,settlement 唤醒;已落定直接过', async () => {
     const r = normalizeConfig({ maxRounds: 2 })
