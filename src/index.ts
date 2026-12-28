@@ -8,6 +8,8 @@
  * 2. 模型工具:唯一阻塞式 hold 工具 debate_hold_foreground(ADR-0027 前台占位)。
  *    人工操作插件,论证不走模型工具(host 直驱走 subagents 服务);hold 只占住
  *    发起会话的 turn(调即运行态),除进度外不做论证。
+ *    v0.15:开题/每轮小结/终局总结由 host 直接以 user kind 气泡写进会话区,
+ *    不再依赖模型转发(模型转发在第 3 轮后频繁漏发),hold 彻底退化为纯占位。
  *
  * v0.3:host 直驱(parent 取自 ctx.agents.get(sessionId),agentOptions 锁定辩手模型)。
  */
@@ -72,19 +74,12 @@ declare module 'cordis' {
 export const HOLD_TOOL_NAME = 'debate_hold_foreground'
 
 /**
- * 终局 hold 唤醒后给占位模型的收尾窗口(ms)。
- * 实测:最后一轮结算与整局 done 只差几十毫秒,setTimeout(0) cancel 会紧咬在
- * hold 的 tool/result 之后,模型还没来得及把第 N 轮小结/终局文案发成 assistant
- * 正文,turn 就被标成 aborted(user),会话区只剩折叠的 mirror 行。
- * 留一段窗口让模型走完「发文字 → 再调 hold 拿终局 → 发终局」这两跳;
+ * 终局唤醒后收占位 turn 的宏任务延迟(ms)。
+ * 只避开同 tick cancel 把 hold tool/result 标成 aborted,不再等模型发正文:
+ * 开题/轮次小结/终局总结已由 host 直写进会话区(v0.15),模型无需转发。
  * 用户点停走 /api/interrupt 直接 cancel,不依赖这里的延迟。
  */
-export const HOLD_SETTLEMENT_GRACE_MS = 20_000 as const
-
-/** 纯函数:一次 hold 唤醒后是否还该等模型发下一跳正文(避免无等待者时空等)。 */
-export function shouldWaitHoldReply(waitersWoken: number): boolean {
-  return waitersWoken > 0
-}
+export const HOLD_SETTLEMENT_GRACE_MS = 0 as const
 
 /**
  * 排一次占位 turn 收尾:有 hold 等待者被唤醒时给模型一段发文字的窗口,
@@ -93,12 +88,11 @@ export function shouldWaitHoldReply(waitersWoken: number): boolean {
 export function schedulePlaceholderClose(
   parent: unknown,
   session: { parentSid: string | null; placeholderRaised?: boolean },
-  waitForHoldReply: boolean,
 ): { scheduled: boolean; delayMs: number } {
   if (session.placeholderRaised === false || !session.parentSid) return { scheduled: false, delayMs: 0 }
   const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
   if (!p || typeof p.cancel !== 'function') return { scheduled: false, delayMs: 0 }
-  const delayMs = waitForHoldReply ? HOLD_SETTLEMENT_GRACE_MS : 0
+  const delayMs = HOLD_SETTLEMENT_GRACE_MS
   const doClose = (): void => {
     try { closePlaceholderTurn(parent, session) } catch { /* 收尾失败不掩盖辩论结果 */ }
   }
@@ -135,7 +129,7 @@ export function holdRoundLineOf(r: { round: number; builderAgree: boolean; chall
 }
 
 /** 单轮唤醒文案(纯函数):后台每完成一轮就唤醒 hold,模型把这条小结发到会话区
- * (assistant 身份,自然成为会话区主节点),再调 hold 等下一轮(waitRound 填本轮)。
+ * (v0.15 已改为 host 直写,这里只给模型一个状态回执,让它知道 waitRound 该填本轮)。
  * opening=true 是开题完成(round 0):transcript 里取双方开题首段拼小结底料。
  * 内容全部来自 rounds/transcript,不灌全文;超长截断。
  */
@@ -171,20 +165,18 @@ export function holdRoundTextOf(
       `开题已出${what}(双方互盲,立场已铺开):`,
       `建构者: ${b !== '' ? b : '(见面板 transcript)'}`,
       `挑战者: ${c !== '' ? c : '(见面板 transcript)'}`,
-      '请先把以上开题小结作为普通文字回复直接发到会话区（不要用命令），再调用 hold 等第 1 轮(waitRound 填 0)。',
+      '开题小结已由系统写入会话区；请继续调用 hold 等第 1 轮(waitRound 填 0)。',
     ].join('\n')
   }
   const rounds = Array.isArray(session.rounds) ? session.rounds : []
   const rec = rounds.find((r) => r.round === round)
   const line = rec ? holdRoundLineOf(rec) : `R${round} （记录缺失，详见面板 transcript）`
-  return `第 ${round} 轮已完成${what}：${line}\n请先把以上第 ${round} 轮小结作为普通文字回复直接发到会话区（不要用命令），再调用 hold 等下一轮(waitRound 填 ${round})。若返回终局文案，照终局收尾。`
+  return `第 ${round} 轮已完成${what}：${line}\n本轮小结已由系统写入会话区；请继续调用 hold 等下一轮(waitRound 填 ${round})。若已终局，结束本轮。`
 }
 
 /** hold 返回文案(纯函数,给模型一个可讲的收尾,不灌全文)。
- * B 路线(会话区主节点):收尾带轮次小结 + 终局结论——模型在占位 turn 里照发,
- * assistant 身份自然留在会话区;过程细节仍走 mirror(轨迹区),各得其所。
- * 结论优先 decisionSummary(制图「决策摘要」,已是人话);缺则回退到末轮答案。
- * 行数上限防超长:maxRounds 兜底也只列后 N 轮,前面一句带过。
+ * v0.15:终局总结由 host 直写会话区,这里只作 hold 的结算回执,
+ * 让模型知道辩论已落定、可以结束占位 turn;不要求模型复述或补充观点。
  */
 export function holdReturnTextOf(session: {
   id: string
@@ -196,27 +188,13 @@ export function holdReturnTextOf(session: {
 }): string {
   const q = session.config?.auto?.question
   const what = q !== undefined && q !== '' ? `「${q}」` : `会话 ${session.id}`
-  if (session.status === 'stopped') return `辩论已中止${what}(用户点了停止/双停)，请把这句作为普通文字回复发到会话区后结束。`
+  if (session.status === 'stopped') return `辩论已中止${what}(用户点了停止/双停)，会话区已显示中止说明，结束本轮即可。`
   if (session.status !== 'done') {
     const err = (session as { error?: unknown }).error
     const why = typeof err === 'string' && err !== '' ? `(${err})` : ''
-    return `辩论已失败${what}${why}，请把这句作为普通文字回复发到会话区后结束，错误详情见面板 state。`
+    return `辩论已失败${what}${why}，会话区已显示失败说明，错误详情见面板 state，结束本轮即可。`
   }
-  const rounds = Array.isArray(session.rounds) ? session.rounds : []
-  const MAX_ROUNDS_SHOWN = 5
-  const tail = rounds.slice(-MAX_ROUNDS_SHOWN)
-  const head = rounds.length > tail.length ? `前面 ${rounds.length - tail.length} 轮见面板 transcript,最近 ${tail.length} 轮小结:\n` : ''
-  const lines = tail.map(holdRoundLineOf)
-  const verdict = typeof session.decisionSummary === 'string' && session.decisionSummary.trim() !== ''
-    ? session.decisionSummary.trim().split('\n').slice(0, 12).join('\n')
-    : (tail.length > 0 ? tail[tail.length - 1]!.builderAnswer.trim() || tail[tail.length - 1]!.challengerAnswer.trim() : '')
-  const stopWord = session.stopReason === 'convergence' ? '共识收敛' : session.stopReason === 'saturation' ? '覆盖饱和' : session.stopReason === 'maxRounds' ? '跑满轮次' : session.stopReason === 'manual' ? '手动提前制图' : session.stopReason === 'framework_aligned' ? '框架一致(待验证)' : session.stopReason === 'evidence_insufficient' ? '证据不足' : null
-  return [
-    `辩论已结束${what}${stopWord ? `(${stopWord})` : ''}。轮次小结:`,
-    head + (lines.length > 0 ? lines.join('\n') : '(无交锋轮,见面板 transcript)'),
-    verdict !== '' ? `结论:\n${verdict}` : '结论见面板成果地图。',
-    '请把以上终局内容作为普通文字回复发到会话区后结束；全文与证据链见面板 transcript，结论文档路径见面板 state。',
-  ].join('\n')
+  return `辩论已结束${what}，轮次小结与终局总结已由系统写入会话区，完整记录见面板 transcript 与结论文档，结束本轮即可。`
 }
 
 /** 占位拉起语(host followup 进 parent inbox,模型照做即调 hold 占住 turn)。纯函数,可单测。
@@ -224,13 +202,14 @@ export function holdReturnTextOf(session: {
  * (executeHoldTool 侧另有剥离兜底,双保险)。
  * 首句即标题态("开放辩论:〈问题〉…"):宿主按首轮内容自动起会话标题时,
  * 拿到的就是一句人话标题,而不是"前台挂起等待辩论结束"这种工具自述。
+ * v0.15:开题/每轮小结/终局总结全由 host 直写会话区,占位模型只需循环调 hold
+ * 占住 turn(运行态 + 停止按钮),不复述、不补充观点。
  */
 export function holdPromptOf(sessionId: string, question?: string): string {
   const q = typeof question === 'string' && question.trim() !== '' ? `「${question.trim()}」` : null
   const head = q !== null ? `开放辩论${q}已在后台启动,会话 id 是 ${sessionId}。` : `开放辩论已在后台启动,会话 id 是 ${sessionId}。`
   return `${head}请循环执行：调用 ${HOLD_TOOL_NAME}(sessionId=${sessionId}, waitRound=你已见轮次；首次-1，开题后0，第N轮后N)。`
-    + `工具返回后：若是“开题小结/轮次小结”，先把小结内容作为你的普通文字回复直接发到会话区（不要用 pwsh/echo/cat 等命令，不要只调工具不说话；可原样贴出），再调用 hold 等下一轮；`
-    + `若是“终局文案”（已结束/中止/失败），把终局内容作为普通文字回复发到会话区后结束本轮。不要自行辩论或补充观点。`
+    + `开题小结、各轮小结与终局总结由系统直接显示到会话区；工具返回后按提示的 waitRound 继续调用 hold，直到返回已结束/中止/失败后结束本轮。不要复述小结、不要自行辩论或补充观点。`
 }
 
 /** 后台 settlement 后收前台占位 turn(无僵尸):cancel 只停 turn,keepInbox 留住用户消息。
@@ -246,25 +225,8 @@ export function closePlaceholderTurn(parent: unknown, session: { parentSid: stri
     if (!session.parentSid) return { closed: false, reason: 'no-parent-sid' }
     const p = parent as { cancel?: (cause: unknown, opts?: unknown) => void } | null | undefined
     if (!p || typeof p.cancel !== 'function') return { closed: false, reason: 'no-cancel' }
-    // 若前台会话里还有本局未完成的 hold 工具链(最后一条 assistant 消息仅是工具调用,
-    // 没有普通文字正文),说明模型还没把轮次/终局小结发出来——此时不抢跑 cancel。
-    // 超时兜底由 schedulePlaceholderClose 的延迟负责,避免永久挂住 turn。
-    try {
-      const sess = (parent as { session?: { snapshotEvents?: (from?: number) => unknown } })?.session
-      if (sess && typeof sess.snapshotEvents === 'function') {
-        const evs = sess.snapshotEvents.call(sess, 0) as Array<{ type?: unknown; data?: unknown }> | undefined
-        if (Array.isArray(evs)) {
-          const last = [...evs].reverse().find((e) => e && e.type === 'assistant/message')
-          const msg = (last?.data as { message?: { content?: unknown[] } } | undefined)?.message
-          const blocks = Array.isArray(msg?.content) ? (msg.content as unknown[]) : []
-          const isText = (c: unknown): boolean => typeof c === 'object' && c !== null && (c as { type?: unknown }).type === 'text' && String((c as { text?: unknown }).text ?? '').trim() !== ''
-          const isHoldCall = (c: unknown): boolean => typeof c === 'object' && c !== null && (c as { type?: unknown }).type === 'tool-call' && String((c as { name?: unknown }).name ?? '') === HOLD_TOOL_NAME
-          const text = blocks.some(isText)
-          const tool = blocks.some(isHoldCall)
-          if (tool && !text) return { closed: false, reason: 'hold-tool-pending' }
-        }
-      }
-    } catch { /* 读不到就按正常收尾走 */ }
+    // v0.15:主节点全由 host 直写,不再等模型的 assistant 正文;hold 只是占位,
+    // settlement 一到就收 turn,避免僵尸运行态。
     p.cancel({ kind: 'user' }, { keepInbox: true })
     return { closed: true, reason: null }
   } catch (e) {
@@ -404,78 +366,105 @@ async function pointerExistsFn(cwd: string | undefined): Promise<((p: string) =>
   }
 }
 
-/** 插件直播身份(v4 要求生产者自己的 kind:裸 `plugin` 是已退役包装语法,会被拒收)。
- * 未登记的老三方插件名按 `plugin:<名>` 原样保留(见 dsh-session-format-v3-to-v4 producerKind),
- * `plugin` 字段去掉,不再走 { kind:'plugin', plugin } 旧包装。 */
+/**
+ * 会话区双通道身份(v4):
+ *
+ * - trace:过程行(谁在写、双方全文摘要、缺段告警、停机切换、文档路径)
+ *   沿用 plugin 自有 kind。它在 UI 里是折叠的上下文注入行——折叠是预期,
+ *   不占主视线,也不进模型的"用户问题"提取。
+ * - main:开题/每轮小结/终局总结这类里程碑。实测 DSH 0.4 客户端
+ *   (dsh-client-ui-chat)对所有 `source.kind !== 'user'` 的 user/message
+ *   无差别折叠成 DisclosureRow(与该 kind 是不是自有插件名无关,甚至与
+ *   form:'notice' 无关),所以去掉 form:notice 治不了——v0.14 的
+ *   "无 notice 主节点"因此永远折叠,模型转发又会在第 3 轮后漏发。
+ *   里程碑直接用 kind:'user' 写,但 id 与 text 都带 ⚔ 辩论 标记,
+ *   resolveAuto / isMirrorNoise 按标记过滤,不污染后续问题提取,
+ *   也不冒充真实用户输入(append 是日志追加,不开 turn、不进 inbox)。
+ *
+ * v4 生产者 kind 校验只要求 kind 非空字符串;`plugin:` 前缀保留
+ * (dsh-session-format-v3-to-v4 producerKind 原样保留未登记 kind)。
+ */
 export const MIRROR_SOURCE_KIND = 'plugin:dsh-session-enhance' as const
+export const MAIN_NODE_SOURCE_KIND = 'user' as const
+/** 里程碑主节点 id 前缀,与文本里的 ⚔ 辩论 前缀互为校验(任一命中即视为镜像)。 */
+export const MAIN_NODE_ID_PREFIX = 'se-main-' as const
 /** 兼容旧测试/旧调用点：notice 摘要上限常量（当前 mirror 不再使用 notice form）。 */
 export const MIRROR_SUMMARY_MAX = 120 as const
 
+/** text 是否是辩论镜像行(过程行 μ 里程碑共用口径:带 ⚔/⏳/📍 等标记前缀)。 */
+export function isDebateMirrorText(text: string): boolean {
+  return isMirrorNoise(text)
+}
+
 /**
- * 镜像消息 source 构造(纯函数)。
- * 关键：不使用 notice form，避免 DSH 会话区把开题/轮次小结/总结折叠成“上下文注入”。
- * 仍保持 plugin 自有 kind，避免冒充用户消息。
+ * 里程碑主节点判据(纯函数):id 带 se-main- 前缀 或 text 是镜像噪声。
+ * resolveAuto 用它识别"启动问题行"——里程碑镜像要跳过,真实用户问题不受影响。
  */
+export function isMainNodeId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(MAIN_NODE_ID_PREFIX)
+}
+
+/** 过程行 source(折叠 trace,插件自有 kind)。 */
 export function mirrorSourceOf(_text: string): { kind: typeof MIRROR_SOURCE_KIND } {
   return { kind: MIRROR_SOURCE_KIND }
 }
 
-/**
- * 把一步结果镜像进对话区(真实 parent 会话才 append)。
- * 直接 session.append('user/message', …, { surfaceOp: 'append' }):
- * 对话区即时可见,但只是日志追加,不进 inbox、不开 turn、不唤醒模型——纯直播,不干扰。
- * assistant/message 在空闲会话里写不进去(invariant 要求 open turn/step),所以用 user/message。
- * 身份必须是 plugin:dsh-session-enhance 自有 kind(v4 生产者自己的 kind),不能冒充 kind:'user'。
- * 这里刻意不带 form:'notice'：notice 会被 DSH UI 折叠，用户要求开题/轮次小结/总结直接可见。
- * 文本带 ⚔ 辩论 前缀,问题提取时会被过滤,不污染后续提问。
- * 成功/失败都记数,不静默(面板可观测 mirrorCount/mirrorError)。
- */
-function canAppendSurfaceNotice(parent: ParentAgent): boolean {
-  try {
-    const snap = (parent.session as any)?.snapshotEvents
-    if (typeof snap !== 'function') return true
-    const events = snap.call(parent.session, 0) as Array<{ type?: unknown; surfaceOp?: unknown }> | undefined
-    if (!Array.isArray(events)) return true
-    let hasSystemHead = false
-    let hasSurface = false
-    for (const e of events) {
-      if (!e || typeof e !== 'object') continue
-      const t = (e as { type?: unknown }).type
-      if (t === 'system/message') { hasSystemHead = true; hasSurface = true }
-      else if (t === 'user/message' || t === 'assistant/message' || t === 'tool/result') { hasSurface = true }
-    }
-    // DSH v4 invariant: system/message requires a protected first surface head.
-    // If surface is empty, appending a user/message first would corrupt the log.
-    if (!hasSystemHead && !hasSurface) return false
-    return true
-  } catch {
-    return true
-  }
+/** 里程碑主节点 source(展开气泡,kind:'user'——UI 只对它不折叠,见上方说明)。 */
+export function mainNodeSourceOf(): { kind: typeof MAIN_NODE_SOURCE_KIND } {
+  return { kind: MAIN_NODE_SOURCE_KIND }
 }
 
-function mirror(parent: ParentAgent, session: DebateSession, text: string): void {
+/**
+ * 把一步结果写进对话区(真实 parent 会话才 append):
+ *
+ * - `mirror`:过程行,source.kind='plugin:dsh-session-enhance',
+ *   UI 折叠为 trace(每方开写/全文摘要/缺段/停机切换/文档路径)。
+ * - `mirrorMain`:里程碑(开题/每轮小结/终局总结/中止/失败),
+ *   source.kind='user' + id 带 se-main- 前缀 + 文本带 ⚔ 辩论 前缀,
+ *   UI 展开为正常气泡;resolveAuto/isMirrorNoise 按标记跳过,不污染问题提取。
+ *
+ * 两路都是 session.append('user/message', { surfaceOp: 'append' }):
+ * 只是日志追加,不进 inbox(不触发模型 turn),但进 surface——
+ * 后续模型 turn 会把这些行当上下文读到(与旧 mirror 同一语义,只是渲染不同)。
+ * assistant/message 在空闲会话里写不进去(invariant 要求 open turn/step),
+ * 所以 host 直写只能用 user/message。
+ * 成功/失败都记数,不静默(面板可观测 mirrorCount/mirrorError)。
+ */
+export function appendMirror(parent: ParentAgent, session: DebateSession, text: string, main: boolean): void {
   if (!session.mirrorToChat) return
   try {
-    const append = parent.session.append
+    const append = (parent.session as { append?: unknown }).append
     if (typeof append !== 'function') {
       session.mirrorError = 'no-append'
       return
     }
-    if (!canAppendSurfaceNotice(parent)) {
-      session.mirrorError = 'deferred:no-surface-head'
-      return
-    }
-    append.call(parent.session, 'user/message', {
-      id: `se-mirror-${session.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    // 里程碑主节点 id 带 se-main- 前缀:resolveAuto 靠它(以及 ⚔ 前缀)跳过镜像行,
+    // 与过程行的 se-mirror- 前缀区分。id 含 session.id + 时间戳,多次重启不撞。
+    const idPrefix = main ? MAIN_NODE_ID_PREFIX : 'se-mirror-'
+    const id = `${idPrefix}${session.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    // 里程碑强制带 ⚔ 辩论 前缀(双保险:id 丢了只剩前缀也能识别)。
+    const body = main && !text.startsWith('⚔ ') ? `⚔ 辩论:${text}` : text
+    ;(append as (...args: unknown[]) => unknown).call(parent.session, 'user/message', {
+      id,
       role: 'user',
-      content: [{ type: 'text', text }],
-      source: mirrorSourceOf(text),
+      content: [{ type: 'text', text: body }],
+      source: main ? mainNodeSourceOf() : mirrorSourceOf(text),
     }, { surfaceOp: 'append' })
     session.mirrorCount += 1
     session.mirrorError = null
   } catch (e) {
     session.mirrorError = e instanceof Error ? e.message : String(e)
   }
+}
+
+/** 过程行(trace,UI 折叠):谁在写、双方摘要、缺段、停机切换、文档路径。 */
+export function mirror(parent: ParentAgent, session: DebateSession, text: string): void {
+  appendMirror(parent, session, text, false)
+}
+
+/** 里程碑主节点(展开气泡):开题、每轮小结、终局总结、中止/失败。 */
+export function mirrorMain(parent: ParentAgent, session: DebateSession, text: string): void {
+  appendMirror(parent, session, text, true)
 }
 
 /** 秒级进度(只写内存,面板 2s 轮询即见,不用等模型)。 */
@@ -654,10 +643,10 @@ function roundMirrorText(session: DebateSession, round: number): string {
  * 收尾陈述包装(v4):辩论结束后贴进对话区的最终消息。
  * 自足可读:不依赖面板也能看懂结论/分歧/下一步;完整地图指向面板,不再灌一遍。
  */
-export function finalStatement(question: string, decision: string): string {
+export function finalStatement(question: string, decision: string, stopText?: string): string {
   const body = decision.startsWith('##') ? decision : `## ${DECISION_SECTION}\n${decision}`
   return [
-    `⚔ 辩论结束 · 结论`,
+    `⚔ 辩论结束 · 结论${stopText !== undefined && stopText !== '' ? `（${stopText}）` : ''}`,
     ``,
     `问题:${question}`,
     ``,
@@ -979,11 +968,15 @@ export function resolveAuto(events: { type: string; data?: unknown }[], hint: st
   return { question, questionType, lenses, context }
 }
 
-/** 取最近一条 user 消息文本(触发语/镜像除外,新旧前缀都过滤)。 */
+/** 取最近一条 user 消息文本(触发语/镜像/里程碑主节点除外,新旧前缀都过滤)。 */
 function lastUserText(events: { type: string; data?: unknown }[]): string {
   for (let i = events.length - 1; i >= 0; i--) {
     const ev = events[i]
     if (ev.type !== 'user/message') continue
+    // 里程碑主节点 source.kind='user'(v0.15),UI 要它展开,这里按 id 前缀排除,
+    // 与 isMirrorNoise 文本前缀双保险,绝不把开题/轮次小结当新辩题。
+    const data = ev.data as { id?: unknown } | undefined
+    if (isMainNodeId(data?.id)) continue
     let t = looseText(ev.data).trim()
     // system-reminder 是宿主注入的时间/环境提示,不是用户问题;剥掉后再判断。
     t = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim()
@@ -1661,7 +1654,7 @@ export async function runHostDebate(
     setProgress(session, `开题完成,进入第 1/${session.config.maxRounds} 轮交锋`)
     const bOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'builder' && e.round === 0)?.text ?? '' : ''
     const cOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'challenger' && e.round === 0)?.text ?? '' : ''
-    mirror(parent, session, `📌 开题完成（进入交锋）\n- 建构者: ${chatDigest(bOpen, 2)}\n- 挑战者: ${chatDigest(cOpen, 2)}`)
+    mirrorMain(parent, session, `📌 开题完成（进入交锋）\n- 建构者: ${chatDigest(bOpen, 2)}\n- 挑战者: ${chatDigest(cOpen, 2)}`)
     // 按轮唤醒(ADR-0027):开题完成即唤醒一次(水位 0),让占位模型发开题主节点。
     // 唤醒失败不拦辩论——hold 侧水位已超已见会直接过,纯属早晚问题。
     try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦交锋 */ }
@@ -1716,8 +1709,8 @@ export async function runHostDebate(
       const roundNo = r
       const roundRec = session.rounds[session.rounds.length - 1]
       if (roundRec) {
-        // 统一折叠 notice（稳定可见，不依赖模型是否转发）。
-        mirror(parent, session, roundMirrorText(session, roundNo))
+        // 里程碑主节点:host 直写展开气泡,不依赖模型转发(v0.15)。
+        mirrorMain(parent, session, roundMirrorText(session, roundNo))
       }
       if (verdict === 'framework_aligned') {
         const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
@@ -1783,7 +1776,7 @@ export async function runHostDebate(
           // 缺口年龄同理:从 transcript 原文现算,不猜不编;制图员写了摘要则不打扰原文。
           const decision = extractDecisionSummary(text)
           session.decisionSummary = decision !== '' ? `## ${DECISION_SECTION}\n${decision}` : buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-          mirror(parent, session, finalStatement(auto.question, session.decisionSummary) + debugTailOf(session))
+          mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
         },
       })
     } catch (e) {
@@ -1795,11 +1788,12 @@ export async function runHostDebate(
       session.errorRecord = rec
       session.decisionSummary = buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
       mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——已用判定数据兜底收尾,全文见面板 transcript。${debugTailOf(session)}`)
-      mirror(parent, session, finalStatement(auto.question, session.decisionSummary) + debugTailOf(session))
+      mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
     }
     setProgress(session, '已完成')
     session.status = 'done'
-    // 会话区兜底总结：统一折叠 notice（稳定可见，不依赖模型是否转发）。
+    // 详细摘要与停机原因已随 finalStatement 作为唯一终局主节点直写;
+    // 这里留一条折叠 trace 记录,不重复刷第二条大段气泡。
     mirror(parent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 16).join('\n')}${debugTailOf(session)}`)
     // 结论文档(ADR-0019):先落盘再报路径。
     // 顺序不能反——路径先说出口而文件其实没写成,比不报路径更糟。
@@ -1810,14 +1804,10 @@ export async function runHostDebate(
       mirror(parent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。${debugTailOf(session)}`)
     }
     await persist(ctx, session)
-    // 前台占位收尾(ADR-0027):先唤醒 hold 等待者拿结算文案自我收尾,再留一段窗口
-    // 等模型把「第 N 轮小结 / 终局文案」发成 assistant 正文后 cancel 收 turn。
-    // 同 tick cancel 会把 hold 的 tool call 记成 aborted(2026-10-30 实测),
-    // 而 setTimeout(0) 在按轮唤醒的终局双跳里仍会抢在模型发文字前掐断 turn
-    // (2026-12-25 实测:第 5 轮与终局只剩折叠 mirror 行)。
-    // 用户点停走 /api/interrupt 直接 cancel,不依赖这里的延迟。
-    const woken = notifyHoldSettled(session.id)
-    schedulePlaceholderClose(parent, session, shouldWaitHoldReply(woken))
+    // 前台占位收尾(ADR-0027):唤醒 hold 等待者后一个宏任务收 turn。
+    // v0.15 起主节点全部 host 直写,不再等模型发正文;用户点停走 /api/interrupt 直接 cancel。
+    notifyHoldSettled(session.id)
+    schedulePlaceholderClose(parent, session)
     done()
   } catch (err) {
     const p = parent as unknown as ParentAgent | undefined
@@ -1825,20 +1815,19 @@ export async function runHostDebate(
       session.status = 'stopped'
       session.error = null
       session.errorRecord = null
-      if (p?.session) mirror(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。${debugTailOf(session)}`)
+      if (p?.session) mirrorMain(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。${debugTailOf(session)}`)
     } else {
       session.status = 'failed'
       const rec = classifyDebateError(err, computeDebateStage(session.rounds, session.status))
       session.error = rec.message
       session.errorRecord = rec
-      if (p?.session) mirror(p, session, `❌ 辩论失败（${rec.code}@${rec.stage}）：${rec.message}\n建议：${rec.action}${debugTailOf(session)}`)
+      if (p?.session) mirrorMain(p, session, `❌ 辩论失败（${rec.code}@${rec.stage}）：${rec.message}\n建议：${rec.action}${debugTailOf(session)}`)
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
     await persist(ctx, session)
-    // 前台占位收尾(ADR-0027):中止也是 settlement,唤醒 hold 后同样给模型一点窗口
-    // 发 stopped/failed 文案,避免 cancel 抢掉最后的 assistant 正文。
-    const woken = notifyHoldSettled(session.id)
-    schedulePlaceholderClose(parent, session, shouldWaitHoldReply(woken))
+    // 前台占位收尾(ADR-0027):中止也是 settlement,同样唤醒后收 turn。
+    notifyHoldSettled(session.id)
+    schedulePlaceholderClose(parent, session)
     done()
   } finally {
     if (single) {

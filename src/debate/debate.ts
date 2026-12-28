@@ -1390,9 +1390,11 @@ export function extractSessionContext(events: SessionEventLike[], maxChars = CON
 
 function isDebateContextNoise(text: string): boolean {
   const t = text.trim()
-  // 对话区镜像一律可识别:开局 ⚔ / 开写 ⏳ / 轮次交锋第 / 成果地图 / 收尾 ✅🛑 / 文档 📄 /
-  // 告警 ⚠⚠️ / 加粗标题 **交锋…(onSide 标题带 **,^交锋第 认不出,必须另列)。
-  if (/^(?:辩论单|⚔|⏳|辩论开题|交锋第|成果地图|✅|🛑|📄|⚠|⚠️|\*\*)/.test(t)) return true
+  // 对话区镜像一律可识别:开局 ⚔ / 开写 ⏳ / 开题 📌 / 轮次小结 📍 / 轮次交锋第 /
+  // 成果地图 / 收尾 ✅🛑 / 文档 📄 / 告警 ⚠⚠️ / 加粗标题 **交锋…(onSide 标题带 **,^交锋第 认不出,必须另列)。
+  // v0.15:主节点改用 source.kind='user' 展开气泡,故 📌/📍 必须一并纳入噪声,
+  // 否则下一次启动会把上局「📍 第 N 轮小结」误认成新辩题。
+  if (/^(?:辩论单|⚔|⏳|📌|📍|辩论开题|交锋第|成果地图|✅|🛑|📄|⚠|⚠️|\*\*)/.test(t)) return true
   return /^(?:(?:那请)?继续(?:处理|吧)?|好|好的|收到|嗯|明白|了解|确认|ok|okay)(?:[，,、\s]*(?:(?:我)?(?:继续(?:处理|吧)?|处理)|收到|好的?))*[。！!，,\s]*$/i.test(t)
 }
 

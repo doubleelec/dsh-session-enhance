@@ -52,7 +52,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, shouldWaitHoldReply, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, MIRROR_SOURCE_KIND, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -1803,10 +1803,10 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(holdReturnTextOf({ id: 'se-1', status: 'done', config: { auto: { question: '上 K8s?' } } })).toContain('已结束')
     expect(holdReturnTextOf({ id: 'se-1', status: 'stopped' })).toContain('已中止')
     expect(holdReturnTextOf({ id: 'se-1', status: 'failed' })).toContain('已失败')
-    expect(holdReturnTextOf({ id: 'se-1', status: 'stopped' })).toContain('普通文字回复')
-    expect(holdReturnTextOf({ id: 'se-1', status: 'done' })).toContain('普通文字回复')
+    expect(holdReturnTextOf({ id: 'se-1', status: 'stopped' })).toContain('结束本轮')
+    expect(holdReturnTextOf({ id: 'se-1', status: 'done' })).toContain('系统写入会话区')
   })
-  it('holdReturnTextOf:done 带轮次小结 + 结论(会话区主节点),超限截断', () => {
+  it('holdReturnTextOf:done 仅给结算回执,不要求模型复述、不灌全文', () => {
     const text = holdReturnTextOf({
       id: 'se-1', status: 'done',
       config: { auto: { question: '补吗?' } },
@@ -1817,19 +1817,10 @@ describe('ADR-0027 前台占位 hold', () => {
       stopReason: 'convergence',
       decisionSummary: '## 决策摘要\n都不补,维持一份。',
     })
-    expect(text).toContain('R1 ⚔️仍有分歧: 先铺四候选')
-    expect(text).toContain('R2 ✅双方一致: 都不补')
-    expect(text).toContain('共识收敛')
-    expect(text).toContain('都不补,维持一份。')
-    // 空 rounds 不炸,退化为面板指引。
-    expect(holdReturnTextOf({ id: 'se-1', status: 'done' })).toContain('面板')
-    // 答案超长截断,不灌全文。
-    const long = holdReturnTextOf({
-      id: 'se-1', status: 'done',
-      rounds: [{ round: 1, builderAgree: false, challengerAgree: false, builderAnswer: `x`.repeat(200), challengerAnswer: '' }],
-    })
-    expect(long).toContain('…')
-    expect(long.length).toBeLessThan(200 + 400)
+    expect(text).toContain('已结束')
+    expect(text).toContain('面板')
+    expect(text).not.toContain('先铺四候选')
+    expect(text).not.toContain('普通文字回复')
   })
   it('holdPromptOf:拉起语点名 hold 工具 + sessionId(裸写不带引号);首句标题态', () => {
     const p = holdPromptOf('se-9')
@@ -1843,13 +1834,12 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(pq.startsWith('开放辩论「live要补module吗?」')).toBe(true)
     expect(pq).toContain('se-9')
     expect(pq).not.toContain('"se-9"')
-    // 循环协议:waitRound 水位 + 每轮小结发会话区 + 终局收尾,三件套缺一即断约。
+    // 循环协议:waitRound 水位 + 终局收尾 + 不复述,占位只负责占住 turn。
     expect(p).toContain('waitRound')
-    expect(p).toContain('会话区')
+    expect(p).toContain('系统直接显示到会话区')
     expect(p).toContain('终局')
-    // 会话区可见性:明确要求模型把小结作为普通文字回复发出(不折叠的 assistant 消息)。
-    expect(p).toContain('普通文字回复')
-    expect(p).not.toContain('不要输出文字')
+    expect(p).toContain('不要复述小结')
+    expect(p).not.toContain('普通文字回复')
   })
   it('holdRoundLineOf/holdRoundTextOf:按轮小结与终局行格式同形,不灌全文', () => {
     const rec = { round: 2, builderAgree: true, challengerAgree: true, builderAnswer: '都不补', challengerAnswer: '都不补' }
@@ -1860,7 +1850,7 @@ describe('ADR-0027 前台占位 hold', () => {
     const rt = holdRoundTextOf({ id: 'se-1', status: 'running', rounds: [rec] }, 2, false)
     expect(rt).toContain('R2 ✅双方一致: 都不补')
     expect(rt).toContain('waitRound 填 2')
-    expect(rt).toContain('普通文字回复')
+    expect(rt).toContain('系统写入会话区')
     // 开题文案:transcript 首段拼底料,指引等第 1 轮。
     const ot = holdRoundTextOf({
       id: 'se-1', status: 'running',
@@ -1873,7 +1863,7 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(ot).toContain('建构主张 A')
     expect(ot).toContain('挑战主张 B')
     expect(ot).toContain('waitRound 填 0')
-    expect(ot).toContain('普通文字回复')
+    expect(ot).toContain('开题小结已由系统写入会话区')
     // 缺记录不炸,退化为面板指引 + 续调。
     const miss = holdRoundTextOf({ id: 'se-1', status: 'running', rounds: [] }, 3, false)
     expect(miss).toContain('面板')
@@ -1914,6 +1904,8 @@ describe('ADR-0027 前台占位 hold', () => {
   })
   it('mirrorSourceOf:plugin 自有 kind(非 notice 折叠态),不冒充用户', () => {
     expect(MIRROR_SOURCE_KIND).toBe('plugin:dsh-session-enhance')
+    expect(MAIN_NODE_SOURCE_KIND).toBe('user')
+    expect(MAIN_NODE_ID_PREFIX).toBe('se-main-')
     expect(MIRROR_SUMMARY_MAX).toBe(120)
     const s1 = mirrorSourceOf('⏳ 建构者开写中(单线)…')
     expect(s1).toEqual({ kind: 'plugin:dsh-session-enhance' })
@@ -1921,6 +1913,33 @@ describe('ADR-0027 前台占位 hold', () => {
     expect((s1 as any).form).toBeUndefined()
     // v4 拒收裸 plugin 包装:kind 里不再带 plugin 字段。
     expect('plugin' in s1).toBe(false)
+    // 里程碑主节点必须 kind:'user'——DSH 0.4 UI 对所有其他 kind 一律折叠,与 form 无关。
+    expect(mainNodeSourceOf()).toEqual({ kind: 'user' })
+  })
+  it('appendMirror:主节点走 user kind + se-main- id + ⚔ 前缀,过程行走折叠 plugin kind', () => {
+    const appended: Array<{ type: string; data: any; opts: any }> = []
+    const parent = { session: { append: (type: string, data: any, opts: any) => appended.push({ type, data, opts }) } }
+    const sess = { mirrorToChat: true, mirrorCount: 0, mirrorError: null as string | null } as any
+    appendMirror(parent as any, sess, '📍 第 1/5 轮小结', true)
+    appendMirror(parent as any, sess, '⏳ 第 2 轮建构方开写中', false)
+    expect(appended).toHaveLength(2)
+    expect(appended[0]).toMatchObject({
+      type: 'user/message',
+      opts: { surfaceOp: 'append' },
+    })
+    expect(appended[0].data.source).toEqual({ kind: 'user' })
+    expect(appended[0].data.id.startsWith('se-main-')).toBe(true)
+    expect(appended[0].data.content[0].text.startsWith('⚔ 辩论:📍')).toBe(true)
+    expect(appended[1].data.source).toEqual({ kind: 'plugin:dsh-session-enhance' })
+    expect(appended[1].data.id.startsWith('se-mirror-')).toBe(true)
+    expect(appended[1].data.content[0].text).toBe('⏳ 第 2 轮建构方开写中')
+    expect(sess.mirrorCount).toBe(2)
+  })
+  it('resolveAuto:里程碑主节点虽用 user kind,仍不被当新辩题', () => {
+    const events = [
+      { type: 'user/message', data: { id: 'se-main-se-1-abc', role: 'user', content: [{ type: 'text', text: '⚔ 辩论:📍 第 3/5 轮小结 - 判定：R3 ✅双方一致' }], source: { kind: 'user' } } },
+    ]
+    expect(resolveAuto(events, '').question).toBe('')
   })
   it('closePlaceholderTurn:cancel 只停 turn,keepInbox 留消息;无 parent 不炸;没拉起不收', () => {
     const calls: unknown[][] = []
@@ -1932,33 +1951,14 @@ describe('ADR-0027 前台占位 hold', () => {
     expect(closePlaceholderTurn(parent, { parentSid: 'p1', placeholderRaised: false })).toEqual({ closed: false, reason: 'never-raised' })
     expect(calls).toEqual([[{ kind: 'user' }, { keepInbox: true }]])
   })
-  it('终局收尾:有 hold 等待者被唤醒时留出发文字窗口,无等待者沿用 0ms', () => {
-    expect(shouldWaitHoldReply(0)).toBe(false)
-    expect(shouldWaitHoldReply(1)).toBe(true)
-    expect(HOLD_SETTLEMENT_GRACE_MS).toBeGreaterThan(0)
+  it('终局收尾:主节点全由 host 直写,统一宏任务收 turn,不等模型发文字', () => {
+    expect(HOLD_SETTLEMENT_GRACE_MS).toBe(0)
     const calls: unknown[][] = []
     const parent = { cancel: (...a: unknown[]) => { calls.push(a) } }
     const sess = { parentSid: 'p1', placeholderRaised: true }
-    expect(schedulePlaceholderClose(parent, sess, true)).toEqual({ scheduled: true, delayMs: HOLD_SETTLEMENT_GRACE_MS })
+    expect(schedulePlaceholderClose(parent, sess)).toEqual({ scheduled: true, delayMs: 0 })
     expect(calls).toEqual([])
-    expect(schedulePlaceholderClose(parent, sess, false).delayMs).toBe(0)
-    expect(schedulePlaceholderClose(parent, { ...sess, placeholderRaised: false }, true).scheduled).toBe(false)
-  })
-  it('closePlaceholderTurn:最后一条 assistant 仅调 hold 未发正文时不抢跑 cancel', () => {
-    const calls: unknown[][] = []
-    const makeParent = (content: unknown[]) => ({
-      cancel: (...a: unknown[]) => { calls.push(a) },
-      session: { snapshotEvents: () => [{ type: 'assistant/message', data: { message: { content } } }] },
-    })
-    const holdOnly = makeParent([{ type: 'tool-call', name: HOLD_TOOL_NAME, arguments: '{}' }])
-    expect(closePlaceholderTurn(holdOnly, { parentSid: 'p1' })).toEqual({ closed: false, reason: 'hold-tool-pending' })
-    expect(calls).toEqual([])
-    const withText = makeParent([
-      { type: 'text', text: '辩论已结束。' },
-      { type: 'tool-call', name: HOLD_TOOL_NAME, arguments: '{}' },
-    ])
-    expect(closePlaceholderTurn(withText, { parentSid: 'p1' })).toEqual({ closed: true, reason: null })
-    expect(calls).toHaveLength(1)
+    expect(schedulePlaceholderClose(parent, { ...sess, placeholderRaised: false }).scheduled).toBe(false)
   })
   it('waitFor/notify:running 挂起,settlement 唤醒;已落定直接过', async () => {
     const r = normalizeConfig({ maxRounds: 2 })
