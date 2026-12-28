@@ -1487,24 +1487,22 @@ export async function runHostDebate(
         if (first?.session) parent = first
       } catch { /* 兜底失败则走自建 */ }
     }
-    // 面板硬触发 sid 对不上:直接报错,不兜底。兜底 first-live 会把占位指令
-    // 投进别的会话(带辩题的 followup + mirror 全过去),比"不起占位"糟得多。
-    // 不起占位只是降级(面板+mirror 照看);投错会话是污染,不可接受。
-    if ((!parent || !parent.session) && !givenParent) {
-      throw new Error(`no-live-agent:面板没拿到当前会话(sid=${sid === '' ? '空' : '对不上'}),占位指令无处可投——请在 3080 打开目标会话、输入框有内容时再点开始(不兜底取别的会话,防串会话污染)`)
-    }
+    // 面板硬触发 sid 对不上:降级为 host 自建 parent 继续跑(面板可看、无会话区镜像/占位)。
+    // 绝不兜底 first-live——把占位/镜像投进别的会话是污染,不可接受。
+    const sidMismatch = (!parent || !parent.session) && !givenParent
     if ((!parent || !parent.session) && agents) {
       // host 自建满血 parent(preset 继承链:子 agent 拿到 standard 全套工具)。
-      // 注意:这是无活体会话时的兜底(探针/无会话场景),此时没有发起会话 cwd 可
-      // 继承,用进程目录。给 API 传空 sid 会走到这里,后果是没有对话区可写、
-      // 也没有前台 turn 可占:探针只能看后台半边,UI 目击必须从用户真实会话点火。
+      // sid 对不上时也走这里继续跑:辩论本身不阻塞,但无法绑定发起会话(无会话区镜像/占位)。
       try {
         const full = await createFullParent(ctx, agents, `se-parent-${session.id}`, session.config.synthesizer, signal, session.config.targetCwd)
         owned = { dispose: full.dispose }
         parent = full.agent
       } catch (e) {
-        throw new Error(`no-live-agent:自建 parent 失败(${e instanceof Error ? e.message : String(e)}),先在 3090 打开一个会话再重试`)
+        throw new Error(`no-live-agent:自建 parent 失败(${e instanceof Error ? e.message : String(e)})${sidMismatch ? `；原因为未绑定发起会话(sid=${sid === '' ? '空' : '对不上'})` : ''}`)
       }
+    }
+    if ((!parent || !parent.session) && sidMismatch) {
+      throw new Error(`no-live-agent:未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),且 agents 服务不可用,无法降级运行——请刷新/重新打开当前会话后再试`)
     }
     if (!parent || !parent.session) throw new Error('no-live-agent:面板没拿到当前会话 id,先在 3080 打开一个会话再重试')
     // 闭包内 TS 不对外部 let 收窄,固定一个非空常量给 live 回调与同步回调用;
@@ -1518,6 +1516,11 @@ export async function runHostDebate(
     }
     session.mirrorToChat = owned === null
     session.parentSid = owned === null ? (parent.session.id as string) : null
+    if (sidMismatch) {
+      session.parentSid = null
+      session.mirrorToChat = false
+      session.placeholderRaised = false
+    }
     if (signal.aborted) throw new Error('aborted')
     // 历史:真实 parent 读自有事件;自建 parent(硬触发)按真实 sid 从 sessions.store 读,
     // 辩手开题能引用前面聊的上下文,不再是孤立的一句话。
@@ -1529,6 +1532,9 @@ export async function runHostDebate(
     if (auto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
+    if (sidMismatch) {
+      setProgress(session, `已启动(面板内降级):未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；刷新或重新打开当前会话后再试可恢复。问题:「${auto.question}」`)
+    }
   mirror(parent, session, `⚔ 辩论开始:「${auto.question}」\n- 建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model}\n- 共 ${session.config.maxRounds} 轮，结束后会自动发总结\n- 过程每轮会同步小结（面板有完整 transcript）`)
     // 前台占位拉起(ADR-0027):对 parent followup 一条 hold 指令,idle 起 turn,running 只排队。
     // 模型照做调 hold 即进运行态;自建 parent 没有对话区可看,跳过;拉不起只降级,不拦辩论。

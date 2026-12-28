@@ -469,7 +469,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       setFullscreen((v) => { if (v) { handled = true; return false } return v })
       if (handled) return
       setMinimized((v) => { if (v) { handled = true; return false } return v })
-      if (!handled) props.onClose()
+      if (!handled) setMinimized(true)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -881,7 +881,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <span className={C('spacer')} />
         <button className={C('dshe-hbtn')} onClick={toggleFullscreen} title={fullscreen ? tr('btn.unfullscreen') : tr('btn.fullscreen')} aria-label={fullscreen ? tr('btn.unfullscreen') : tr('btn.fullscreen')}>{fullscreen ? '⤢' : '⛶'}</button>
         <button className={C('dshe-hbtn')} onClick={() => setMinimized(true)} title={tr('btn.minimize')} aria-label={tr('btn.minimize')}>—</button>
-        <button className={C('dshe-close')} onClick={props.onClose} aria-label={tr('btn.close')}>✕</button>
+        <button className={C('dshe-close')} onClick={() => setMinimized(true)} aria-label={tr('btn.minimize')} title={tr('btn.minimize')}>✕</button>
       </div>
       <div className={C('dshe-body')}>
         {/* 版本告警(v0.4):后台不是最新代码时明确说清楚,别让徽标骗人。 */}
