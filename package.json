@@ -1,6 +1,6 @@
 {
   "name": "@doubleelec/dsh-session-enhance",
-  "version": "0.14.8",
+  "version": "0.14.9",
   "description": "DSH session-enhance toolkit: open-question deliberation and cross-repo task running.",
   "license": "MIT",
   "type": "module",
@@ -94,7 +94,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.1",
     "react": "^18.2.0"
   }
 }
