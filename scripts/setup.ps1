@@ -161,6 +161,20 @@ else {
   Push-Location $Repo
   try { npm run build } finally { Pop-Location }
 }
+# 内联版本对账:BUILD_VERSION 在构建期从 package.json 注入两份 bundle。
+# 升版本后若只投递不重建(尤其 -SkipBuild),host 重启后仍报旧版本并提示需重启,
+# 因此在这里 fail-closed,绝不把内联版本与 manifest 不一致的包装进 3080。
+foreach ($bundle in 'lib\index.js', 'lib\client.js') {
+  $bp = Join-Path $Repo $bundle
+  if (-not (Test-Path $bp)) { throw "构建产物缺失: $bundle(先跑 npm run build)" }
+  $text = Get-Content $bp -Raw
+  $m = [regex]::Match($text, 'const BUILD_VERSION = "([^"]+)"')
+  if (-not $m.Success) { throw "$bundle 里找不到内联 BUILD_VERSION(先跑 npm run build)" }
+  if ($m.Groups[1].Value -ne $pluginPkg.version) {
+    throw "$bundle 内联 BUILD_VERSION=v$($m.Groups[1].Value) 与 package.json v$($pluginPkg.version) 不一致(升版本后没重构建),先跑 npm run build 再安装。"
+  }
+}
+Write-Host '内联版本对账 ok.' -ForegroundColor Green
 
 Write-Host "`n== web profile (3080): local file: install (decoupled copy) ==" -ForegroundColor Cyan
 $webCopy = Join-Path $env:USERPROFILE '.dsh\profiles\web\node_modules\@doubleelec\dsh-session-enhance'

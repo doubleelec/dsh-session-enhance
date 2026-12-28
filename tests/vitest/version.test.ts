@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { assessVersions, BUILD_VERSION, isClientStale } from '../../src/version'
 
 describe('version truth', () => {
@@ -64,5 +66,19 @@ describe('version truth', () => {
     expect(facts.startedAtMs).toBeLessThanOrEqual(Date.now())
     // vitest 从源码直跑时没有 lib/index.js,mtime 只能为 null(构建产物路径由直跑断言覆盖)。
     expect(facts.bundleMtimeMs === null || Number.isFinite(facts.bundleMtimeMs)).toBe(true)
+  })
+
+  it('构建产物内联版本与 manifest 一致(覆盖升版本后忘重建的机制漏洞)', () => {
+    const root = path.resolve(__dirname, '../..')
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')) as { version: string }
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'dsh.plugin.json'), 'utf-8')) as { version: string }
+    expect(manifest.version).toBe(pkg.version)
+    for (const bundle of ['lib/index.js', 'lib/client.js']) {
+      const p = path.join(root, bundle)
+      if (!fs.existsSync(p)) continue
+      const m = fs.readFileSync(p, 'utf-8').match(/const BUILD_VERSION = "([^"]+)"/)
+      expect(m, `${bundle} 应内联 BUILD_VERSION`).not.toBeNull()
+      expect(m![1]).toBe(pkg.version)
+    }
   })
 })

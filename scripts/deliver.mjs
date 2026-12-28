@@ -36,7 +36,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')
 const version = String(pkg.version ?? '')
 if (version === '') fail('package.json 里读不到 version')
 
-// 1) 校验构建新鲜度:lib 比 src 旧说明忘构建了,直接停(不在脚本里构建:
+// 1) 校验构建新鲜度:lib 比源码/版本清单旧说明忘构建了,直接停(不在脚本里构建:
 // 沙箱禁子进程 stdio,spawn 会 EPERM;先自己跑 `npm run build`)。
 const newestSrc = (dir) => {
   let newest = 0
@@ -52,12 +52,24 @@ const newestSrc = (dir) => {
   return newest
 }
 {
-  const srcNew = newestSrc(path.join(root, 'src'))
+  // 版本清单也在构建输入里(build 会把 package.json.version 内联进两份 bundle):
+  // 升了版本号却没重构建时,manifest mtime 会晚于 lib,必须在此拦下。
+  const srcNew = Math.max(
+    newestSrc(path.join(root, 'src')),
+    fs.statSync(path.join(root, 'package.json')).mtimeMs,
+    fs.statSync(path.join(root, 'dsh.plugin.json')).mtimeMs,
+  )
   const libIndex = path.join(root, 'lib', 'index.js')
   if (!fs.existsSync(libIndex)) fail('lib/index.js 不存在,先跑 `npm run build`')
   const libNew = fs.statSync(libIndex).mtimeMs
   if (libNew < srcNew) fail('lib 比 src 旧(改了代码没构建),先跑 `npm run build` 再投递')
-  console.log(`deliver: 构建新鲜度 OK(源码 v${version})`)
+  for (const f of ['lib/index.js', 'lib/client.js']) {
+    const text = fs.readFileSync(path.join(root, f), 'utf-8')
+    const m = text.match(/const BUILD_VERSION = "([^"]+)"/)
+    if (!m) fail(`${f} 里找不到内联 BUILD_VERSION,先跑 \`npm run build\``)
+    if (m[1] !== version) fail(`${f} 内联 BUILD_VERSION=v${m[1]} 与 package.json v${version} 不一致(升版本后没重构建),先跑 \`npm run build\` 再投递`)
+  }
+  console.log(`deliver: 构建新鲜度 + 内联版本 OK(源码 v${version})`)
 }
 
 // 2) 拷四文件:host 逻辑 + 界面 + 两份版本真值。
