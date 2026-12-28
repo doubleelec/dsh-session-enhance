@@ -10,7 +10,7 @@ Examples: `fix(session): preserve earlier context` or `docs: clarify install ste
 
 ## Git remotes
 
-Two remotes: `origin` (git@github.com:doubleelec/dsh-session-enhance.git, public) and `wechat` (git@git.weixin.qq.com:doubleelec/dsh-session-enhance.git, cold backup). Push to both remotes every time: `origin` first, then `git push wechat main`.
+Two remotes: `github` (git@github.com:doubleelec/dsh-session-enhance.git, public) and `wechat` (git@git.weixin.qq.com:doubleelec/dsh-session-enhance.git, domestic mirror). Push order when pushing: `git push wechat main` first (domestic service is faster, so push problems surface first), then `git push github main`.
 
 ## Applying to the live DSH (3080)
 
