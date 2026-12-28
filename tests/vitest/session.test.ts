@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apply } from '../../src/client/index'
+import { apply, isMilestoneSource, MILESTONE_SOURCE_MARKER, selectMilestoneOwner } from '../../src/client/index'
 import { resolveSessionId } from '../../src/client/session'
 
 describe('session-scoped input identity', () => {
@@ -61,5 +61,36 @@ describe('session-scoped input identity', () => {
     expect(resolveSessionId(undefined)).toBe('')
     expect(resolveSessionId(null)).toBe('')
     expect(resolveSessionId({ id: 'session-ai-proxy-123' })).toBe('')
+  })
+
+  it('milestone source marker elects only debate milestone rows', () => {
+    expect(isMilestoneSource({ kind: 'user', [MILESTONE_SOURCE_MARKER]: 'milestone' })).toBe(true)
+    expect(isMilestoneSource({ kind: 'user' })).toBe(false)
+    expect(isMilestoneSource(null)).toBe(false)
+    expect(selectMilestoneOwner({ source: { kind: 'user', [MILESTONE_SOURCE_MARKER]: 'milestone' } })).toBe(true)
+    expect(selectMilestoneOwner({ source: { kind: 'user' } })).toBeNull()
+  })
+
+  it('registers a user.before chain entry for milestone alignment', () => {
+    const registered: Array<{ name: string; select?: (owner: unknown) => unknown }> = []
+    const slots = {
+      inject(name: string, register: () => unknown) {
+        if (name === 'conversation.chat.user.before') register()
+      },
+      register(options: { name: string; select?: (owner: unknown) => unknown }) {
+        registered.push(options)
+        return () => undefined
+      },
+    }
+    const ctx = {
+      get(name: string) { return name === 'slots' ? slots : undefined },
+      inject() { /* session cwd subscription is irrelevant to this test */ },
+      effect() { return () => undefined },
+    }
+    apply(ctx as never)
+    const entry = registered.find(item => item.name === 'conversation.chat.user.before')
+    expect(entry?.select).toBeTypeOf('function')
+    expect(entry!.select!({ source: { kind: 'user', [MILESTONE_SOURCE_MARKER]: 'milestone' } })).toBe(true)
+    expect(entry!.select!({ source: { kind: 'user' } })).toBeNull()
   })
 })

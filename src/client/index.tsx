@@ -6,7 +6,7 @@
  * 建单走 /dsh-session-enhance/api/start,轮询 /dsh-session-enhance/api/state 取实况。
  * 执行由 host 后台直驱完成(ADR-0011,面板点开始即跑,不发触发语)。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import styles from './panel.module.css'
 import { BUILD_VERSION, isClientStale } from '../version'
 
@@ -1865,11 +1865,70 @@ interface SlotsLike {
   inject(name: string, fn: () => unknown): void
   register(options: {
     name: string
-    id: string
+    id?: string
     order?: number
     label?: string | (() => string)
+    select?: (owner: unknown) => unknown
+    priority?: number
     inject?: (sessionId?: string) => Record<string, unknown>
   }, component: (props: never) => React.ReactNode): unknown
+}
+
+/**
+ * 里程碑主节点(source 带插件标记)的客户端对齐:
+ * host 直写用 user/message(唯一不折叠通道),UI 默认把它排在用户侧;
+ * 通过 chat 的 user.before 链槽给这些行打 CSS 类,显示成 assistant 侧正文。
+ */
+export const MILESTONE_SOURCE_MARKER = 'x-dsh-session-enhance-milestone' as const
+
+export function isMilestoneSource(source: unknown): boolean {
+  return typeof source === 'object' && source !== null
+    && (source as Record<string, unknown>)[MILESTONE_SOURCE_MARKER] !== undefined
+}
+
+export function selectMilestoneOwner(owner: unknown): unknown {
+  return isMilestoneSource((owner as { source?: unknown } | null)?.source) ? true : null
+}
+
+const MILESTONE_ALIGN_CSS = `
+.dshe-milestone-row, .dshe-milestone-stack { align-items: flex-start !important; }
+.dshe-milestone-bubble {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  max-width: 100% !important;
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px)) !important;
+}
+`
+
+export function ensureMilestoneStyle(): void {
+  if (typeof document === 'undefined' || document.getElementById('dshe-milestone-align-style') !== null) return
+  const style = document.createElement('style')
+  style.id = 'dshe-milestone-align-style'
+  style.textContent = MILESTONE_ALIGN_CSS
+  document.head.appendChild(style)
+}
+
+function MilestoneAlign(): React.ReactNode {
+  const anchor = useRef<HTMLSpanElement | null>(null)
+  useLayoutEffect(() => {
+    let row: HTMLElement | null = null
+    for (let cur = anchor.current?.parentElement ?? null; cur !== null; cur = cur.parentElement) {
+      if (cur.querySelector('[data-message-bubble]') !== null) { row = cur; break }
+    }
+    if (row === null) return
+    const bubble = row.querySelector('[data-message-bubble]')
+    const stack = bubble?.parentElement ?? null
+    const touched: Array<[Element | null, string]> = [
+      [row, 'dshe-milestone-row'],
+      [stack, 'dshe-milestone-stack'],
+      [bubble, 'dshe-milestone-bubble'],
+    ]
+    for (const [el, cls] of touched) el?.classList.add(cls)
+    return () => { for (const [el, cls] of touched) el?.classList.remove(cls) }
+  }, [])
+  return <span ref={anchor} data-dshe-milestone-anchor="" />
 }
 // 模块级会话 cwd 缓存:ctx.inject(['sessions']) 服务线直读(0.2.0 slot 传的 useSessions 已无 current)。
 // 面板 start() 用它当 cwd,不再靠 overlay 快照。
@@ -1920,6 +1979,11 @@ export function apply(ctx: CtxLike): void {
   slots.inject('settings.section', () => slots.register(
     { name: 'settings.section', id: 'enhance', order: 31, label: () => '会话增强' },
     () => <SettingsView />,
+  ))
+  ensureMilestoneStyle()
+  slots.inject('conversation.chat.user.before', () => slots.register(
+    { name: 'conversation.chat.user.before', select: selectMilestoneOwner },
+    (_props: never) => <MilestoneAlign />,
   ))
   // 会话 cwd 服务线直读(照抄 explorer):slot 传的 useSessions 在 0.2.0 已无 current,
   // 改走 sessions.list.getSnapshot(),start() 建单时当 cwd 传给 host。

@@ -52,7 +52,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_SOURCE_MARKER, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -1914,7 +1914,7 @@ describe('ADR-0027 前台占位 hold', () => {
     // v4 拒收裸 plugin 包装:kind 里不再带 plugin 字段。
     expect('plugin' in s1).toBe(false)
     // 里程碑主节点必须 kind:'user'——DSH 0.4 UI 对所有其他 kind 一律折叠,与 form 无关。
-    expect(mainNodeSourceOf()).toEqual({ kind: 'user' })
+    expect(mainNodeSourceOf()).toEqual({ kind: 'user', [MAIN_NODE_SOURCE_MARKER]: 'milestone' })
   })
   it('appendMirror:主节点走 user kind + se-main- id + ⚔ 前缀,过程行走折叠 plugin kind', () => {
     const appended: Array<{ type: string; data: any; opts: any }> = []
@@ -1927,7 +1927,7 @@ describe('ADR-0027 前台占位 hold', () => {
       type: 'user/message',
       opts: { surfaceOp: 'append' },
     })
-    expect(appended[0].data.source).toEqual({ kind: 'user' })
+    expect(appended[0].data.source).toEqual({ kind: 'user', [MAIN_NODE_SOURCE_MARKER]: 'milestone' })
     expect(appended[0].data.id.startsWith('se-main-')).toBe(true)
     expect(appended[0].data.content[0].text.startsWith('⚔ 辩论:📍')).toBe(true)
     expect(appended[1].data.source).toEqual({ kind: 'plugin:dsh-session-enhance' })

@@ -28,5 +28,5 @@
 ## 影响
 
 - 好处:开题/每轮小结/总结与模型行为完全解耦,由确定性 host 代码保证可见、不折叠。
-- 代价:这些泡在 UI 上显示为 user 气泡(而非 assistant);文本带 `⚔ 辩论:` 前缀,与真正用户问题区分。里程碑数量 = 1 + N 轮 + 1终局,过程细节仍折叠,不刷屏。
-- DSH 若将来提供"插件自有不折叠 source kind",可把 `mainNodeSourceOf()` 换过去,其余不动。
+- 代价与补偿:这些泡事件类型仍是 `user/message`(唯一不折叠通道),但 `source` 带插件标记 `x-dsh-session-enhance-milestone:'milestone'`;客户端 `conversation.chat.user.before` 链槽据该标记给所在行打 CSS 类,视觉上对齐 assistant 侧正文(透明气泡、左对齐、正文行高),不改 DSH 渲染器与会话语义。文本带 `⚔ 辩论:` 前缀,与真正用户问题区分。里程碑数量 = 1 + N 轮 + 1终局,过程细节仍折叠,不刷屏。
+- DSH 若将来提供"插件自有不折叠且 assistant 侧渲染的 source kind",可把 `mainNodeSourceOf()` 换过去并摘掉客户端对齐链槽,其余不动。

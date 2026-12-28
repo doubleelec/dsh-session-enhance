@@ -386,6 +386,8 @@ async function pointerExistsFn(cwd: string | undefined): Promise<((p: string) =>
  */
 export const MIRROR_SOURCE_KIND = 'plugin:dsh-session-enhance' as const
 export const MAIN_NODE_SOURCE_KIND = 'user' as const
+/** 里程碑 source 上的插件标记(DSH v4 保留未知 attribution 字段),供客户端把气泡对齐到 assistant 侧。 */
+export const MAIN_NODE_SOURCE_MARKER = 'x-dsh-session-enhance-milestone' as const
 /** 里程碑主节点 id 前缀,与文本里的 ⚔ 辩论 前缀互为校验(任一命中即视为镜像)。 */
 export const MAIN_NODE_ID_PREFIX = 'se-main-' as const
 /** 兼容旧测试/旧调用点：notice 摘要上限常量（当前 mirror 不再使用 notice form）。 */
@@ -410,8 +412,8 @@ export function mirrorSourceOf(_text: string): { kind: typeof MIRROR_SOURCE_KIND
 }
 
 /** 里程碑主节点 source(展开气泡,kind:'user'——UI 只对它不折叠,见上方说明)。 */
-export function mainNodeSourceOf(): { kind: typeof MAIN_NODE_SOURCE_KIND } {
-  return { kind: MAIN_NODE_SOURCE_KIND }
+export function mainNodeSourceOf(): { kind: typeof MAIN_NODE_SOURCE_KIND; readonly [MAIN_NODE_SOURCE_MARKER]: 'milestone' } {
+  return { kind: MAIN_NODE_SOURCE_KIND, [MAIN_NODE_SOURCE_MARKER]: 'milestone' }
 }
 
 /**
