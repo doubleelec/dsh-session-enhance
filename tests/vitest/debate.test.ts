@@ -52,7 +52,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -1940,6 +1940,31 @@ describe('ADR-0027 前台占位 hold', () => {
       { type: 'user/message', data: { id: 'se-main-se-1-abc', role: 'user', content: [{ type: 'text', text: '⚔ 辩论:📍 第 3/5 轮小结 - 判定：R3 ✅双方一致' }], source: { kind: 'user' } } },
     ]
     expect(resolveAuto(events, '').question).toBe('')
+  })
+  it('runHostDebate:try 内异常时 catch 能拿到 parent 并直写失败主节点(不二次崩溃)', async () => {
+    const appended: Array<{ type: string; data: any }> = []
+    const parent = {
+      session: {
+        id: 'p1',
+        append: (type: string, data: any) => appended.push({ type, data }),
+        snapshotEvents: () => [{ type: 'system/message', data: {} }],
+      },
+    }
+    const r = normalizeConfig({})
+    if (!('config' in r)) throw new Error('bad config')
+    const s: any = {
+      id: 'se-catch-scope', config: r.config, status: 'running', round: -1,
+      transcript: [], map: null, mapText: null, error: null, mirrorToChat: true,
+      progress: '', mirrorCount: 0, mirrorError: null, parentSid: 'p1', stopReason: null, rounds: [],
+      mode: 'oneShot', residentError: null, cageNote: null, interruptedAt: null, parentBusy: null, streaming: {}, decisionSummary: null,
+      reportRel: null, persistError: null, reportError: null, sweepError: null, sweptSessions: [], restored: false,
+      createdAt: 0, updatedAt: 0,
+    }
+    const ctx = { get: () => undefined } as any
+    await runHostDebate(ctx, s, '', 'p1', new AbortController().signal, parent)
+    expect(s.status).toBe('failed')
+    expect(s.error).toContain('subagents service unavailable')
+    expect(appended.some((e) => e.data.source.kind === 'user' && e.data.id.startsWith('se-main-') && e.data.content[0].text.includes('❌ 辩论失败'))).toBe(true)
   })
   it('closePlaceholderTurn:cancel 只停 turn,keepInbox 留消息;无 parent 不炸;没拉起不收', () => {
     const calls: unknown[][] = []

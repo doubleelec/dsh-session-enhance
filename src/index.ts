@@ -1450,6 +1450,9 @@ export async function runHostDebate(
   let owned: { dispose(): Promise<void> } | null = null
   let pair: ResidentPair | null = null
   let single: SingleThread | null = null
+  // 必须在 try 外声明:catch/finally 收尾(中止/失败镜像 + 占位 turn 收尾)也要用它,
+  // 否则 try 内任何异常都会被 catch 里的 `parent is not defined` 掩盖成二次崩溃。
+  let parent: ParentAgent | undefined = givenParent
   try {
     const get = (ctx as unknown as { get(name: string): unknown }).get.bind(ctx)
     const subagents = get('subagents') as SubagentsLike | undefined
@@ -1471,7 +1474,6 @@ export async function runHostDebate(
       }
     }
     // E(聊天开局):工具入口直接给 parent(天生就是发起会话,cwd 全自动),跳过 sid/自建全套。
-    let parent = givenParent
     if ((!parent || !parent.session) && sid !== '') {
       parent = (agents?.get(sid) ?? undefined) as ParentAgent | undefined
     }
@@ -1505,6 +1507,9 @@ export async function runHostDebate(
       }
     }
     if (!parent || !parent.session) throw new Error('no-live-agent:面板没拿到当前会话 id,先在 3080 打开一个会话再重试')
+    // 闭包内 TS 不对外部 let 收窄,固定一个非空常量给 live 回调与同步回调用;
+    // catch/finally 仍读外层 parent(可能 undefined,已做可空处理)。
+    const liveParent: ParentAgent = parent
     // 真实会话(parent 来自 agents.get(sid))才镜像进度到对话区;自建 parent 没有对话区可写。
     // mirrorToChat 必须同时认 sid:parent.session.id 与传入 sid 一致,才是真的发起会话。
     // 否则(兜底/错配)mirror 会把辩题刷进无辜会话——与占位投错同源,同拦。
@@ -1556,18 +1561,18 @@ export async function runHostDebate(
         // 用户在自己会话里即见"谁在写",不用切面板;进度全文仍在面板 state。
         if (who !== lastStartMirrored) {
           lastStartMirrored = who
-          mirror(parent, session, `⏳ ${who}`)
+          mirror(liveParent, session, `⏳ ${who}`)
         }
       },
       onSide: (who: string, title: string, text: string): void => {
         setProgress(session, `${title}已出,面板/对话区同步`)
         // v4:只镜像「结论摘要」前几行 + answer,不再把全文灌进对话区
         // (旧行为 10 轮灌 10.9 万字,对话区不可读);全文仍在 transcript,面板可看。
-        mirror(parent, session, `**${title}**\n${chatDigest(text)}`)
+        mirror(liveParent, session, `**${title}**\n${chatDigest(text)}`)
         // H3 结构门:缺段如实报(只审计不 gate——脏输出仍落 transcript,rounds 记 malformedSides)。
         const missing = missingSections(text)
         if (missing.length > 0) {
-          mirror(parent, session, `⚠️ ${title}缺段:缺「${missing.join('」「')}」(原文照收,停机判定已记 malformedSides,面板 rounds 可查)`)
+          mirror(liveParent, session, `⚠️ ${title}缺段:缺「${missing.join('」「')}」(原文照收,停机判定已记 malformedSides,面板 rounds 可查)`)
         }
       },
     }
@@ -1776,7 +1781,7 @@ export async function runHostDebate(
           // 缺口年龄同理:从 transcript 原文现算,不猜不编;制图员写了摘要则不打扰原文。
           const decision = extractDecisionSummary(text)
           session.decisionSummary = decision !== '' ? `## ${DECISION_SECTION}\n${decision}` : buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-          mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
+          mirrorMain(liveParent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
         },
       })
     } catch (e) {
