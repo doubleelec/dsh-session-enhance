@@ -410,6 +410,25 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // targetCwd 面板不再露:面板开局自动继承会话 cwd;HTTP 建单默认进程目录。
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [status, setStatus] = useState('idle')
+  // 面板刷新/重开后自动找回仍在跑的辩论:挂载时查 /api/active 兜底，避免"辩论中对话框和气泡不见"。
+  const [restoredActiveId, setRestoredActiveId] = useState<string | null>(null)
+  useEffect(() => {
+    if (status !== 'idle' || sessionId !== null) return
+    let alive = true
+    void (async () => {
+      try {
+        const r = await api<{ ok: boolean; id?: string | null }>('active', {})
+        if (!alive || !r.ok || !r.id) return
+        setRestoredActiveId(r.id)
+      } catch { /* host 无路由/网络失败时保持 idle */ }
+    })()
+    return () => { alive = false }
+  }, [status, sessionId])
+  useEffect(() => {
+    if (restoredActiveId === null || status !== 'idle') return
+    void follow(restoredActiveId)
+    setRestoredActiveId(null)
+  }, [restoredActiveId, status])
   // Esc 监听只挂一次,用 ref 读最新状态/关闭回调,避免闭包锁死初始 'idle'。
   const statusRef = useRef(status)
   statusRef.current = status

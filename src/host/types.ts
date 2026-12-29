@@ -56,6 +56,8 @@ export interface AgentsLike {
     seed?: Array<{ type: string; seq?: number; time?: number; data?: unknown }>
     inheritedEventCount?: number
   }): Promise<{ agent: unknown; dispose(): Promise<void> }>
+  /** 恢复一个已落盘的会话为活体(面板硬触发 sid 未绑定时的镜像写入回退)。 */
+  resume?(options: { resumeSessionId: string }): Promise<{ agent: unknown; dispose(): Promise<void> }>
 }
 
 /** 常驻辩手最小面:followup 投活 + whenIdle 等静 + cancel 中止。 */

@@ -108,6 +108,16 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).not.toContain('? { left: miniPos.x, top: miniPos.y')
   })
 
+  it('reattaches to a running debate on mount and mirrors via resumed session', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const host = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
+    expect(jsx).toContain("api<{ ok: boolean; id?: string | null }>('active', {})")
+    expect(jsx).toContain('void follow(restoredActiveId)')
+    expect(host).toContain("path: '/dsh-session-enhance/api/active'")
+    expect(host).toContain('.resume!({ resumeSessionId: sid })')
+    expect(host).toContain('mirror(mirrorParent, session')
+  })
+
   it('keeps the bubble tooltip to status only, without version breakdown', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     expect(jsx).toContain('const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null].filter(Boolean).join')

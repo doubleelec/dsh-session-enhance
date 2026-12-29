@@ -1543,11 +1543,14 @@ export async function runHostDebate(
   }
   let owned: { dispose(): Promise<void> } | null = null
   let synthParentDispose: (() => Promise<void>) | null = null
+  // sid 没对上活体时,可临时 resume 用户的落盘会话,仅作对话区镜像目标(子代理仍挂自建 parent)。
+  let resumedMirror: { agent: ParentAgent; dispose(): Promise<void> } | null = null
   let pair: ResidentPair | null = null
   let single: SingleThread | null = null
   // 必须在 try 外声明:catch/finally 收尾(中止/失败镜像 + 占位 turn 收尾)也要用它,
   // 否则 try 内任何异常都会被 catch 里的 `parent is not defined` 掩盖成二次崩溃。
   let parent: ParentAgent | undefined = givenParent
+  let mirrorParent: ParentAgent | undefined
   try {
     const get = (ctx as unknown as { get(name: string): unknown }).get.bind(ctx)
     const subagents = get('subagents') as SubagentsLike | undefined
@@ -1593,6 +1596,7 @@ export async function runHostDebate(
     // 闭包内 TS 不对外部 let 收窄,固定一个非空常量给 live 回调与同步回调用;
     // catch/finally 仍读外层 parent(可能 undefined,已做可空处理)。
     const liveParent: ParentAgent = parent
+    mirrorParent = liveParent
     // 真实会话(parent 来自 agents.get(sid))才镜像进度到对话区;自建 parent 没有对话区可写。
     // mirrorToChat 必须同时认 sid:parent.session.id 与传入 sid 一致,才是真的发起会话。
     // 否则(兜底/错配)mirror 会把辩题刷进无辜会话——与占位投错同源,同拦。
@@ -1605,8 +1609,22 @@ export async function runHostDebate(
       session.parentSid = null
       session.mirrorToChat = false
       session.placeholderRaised = false
-      // mirrorError 常驻显示:否则面板只说"仅面板(自建 parent)",用户看不出会话区为什么没新增。
-      session.mirrorError = `未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；请先在目标会话发一条消息或重新打开会话后再试`
+      // 尝试恢复用户落盘会话来写对话区镜像(开题/每轮/结论):不唤醒模型、不占位 turn,用完即 dispose。
+      if (sid !== '' && typeof (agents as AgentsLike | undefined)?.resume === 'function') {
+        try {
+          const r = await (agents as AgentsLike).resume!({ resumeSessionId: sid })
+          resumedMirror = { agent: r.agent as ParentAgent, dispose: r.dispose }
+          mirrorParent = r.agent as ParentAgent
+          session.mirrorToChat = true
+          session.parentSid = sid
+          session.mirrorError = null
+        } catch (e) {
+          session.mirrorError = `会话区恢复失败:${e instanceof Error ? e.message : String(e)}；辩论仍在面板继续`
+        }
+      } else {
+        // mirrorError 常驻显示:否则面板只说"仅面板(自建 parent)",用户看不出会话区为什么没新增。
+        session.mirrorError = `未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；请先在目标会话发一条消息或重新打开会话后再试`
+      }
     }
     if (signal.aborted) throw new Error('aborted')
     // 历史:真实 parent 读自有事件;自建 parent(硬触发)按真实 sid 读活体或持久化层,
@@ -1627,9 +1645,11 @@ export async function runHostDebate(
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
     if (sidMismatch) {
-      setProgress(session, `已启动(面板内降级):未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；刷新或重新打开当前会话后再试可恢复。问题:「${auto.question}」`)
+      setProgress(session, resumedMirror !== null
+        ? `已启动(会话区镜像已恢复):问题「${auto.question}」`
+        : `已启动(面板内降级):未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；刷新或重新打开当前会话后再试可恢复。问题:「${auto.question}」`)
     }
-  mirror(parent, session, `⚔ 辩论开始:「${auto.question}」\n- 建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model}\n- 共 ${session.config.maxRounds} 轮，结束后会自动发总结\n- 过程每轮会同步小结（面板有完整 transcript）`)
+  mirror(mirrorParent, session, `⚔ 辩论开始:「${auto.question}」\n- 建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model}\n- 共 ${session.config.maxRounds} 轮，结束后会自动发总结\n- 过程每轮会同步小结（面板有完整 transcript）`)
     // 前台占位拉起(ADR-0027):对 parent followup 一条 hold 指令,idle 起 turn,running 只排队。
     // 模型照做调 hold 即进运行态;自建 parent 没有对话区可看,跳过;拉不起只降级,不拦辩论。
     // 跳过/失败都记 progress:面板能回答"为什么这局没起 turn",不用猜。
@@ -1714,7 +1734,7 @@ export async function runHostDebate(
           session.residentError = `single:${singleError}; resident:${(e2 as Error)?.message ?? String(e2)}`
           session.mode = 'oneShot'
           setProgress(session, `单线/常驻均失败(${session.residentError}),回退一次性起辩…`)
-          mirror(parent, session, `⚠ 单线分叉与常驻建对均失败,已回退一次性起辩。原因:${session.residentError}`)
+          mirror(mirrorParent, session, `⚠ 单线分叉与常驻建对均失败,已回退一次性起辩。原因:${session.residentError}`)
           pair = null
         }
       }
@@ -1759,7 +1779,7 @@ export async function runHostDebate(
     setProgress(session, `开题完成,进入第 1/${session.config.maxRounds} 轮交锋`)
     const bOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'builder' && e.round === 0)?.text ?? '' : ''
     const cOpen = Array.isArray(session.transcript) ? [...session.transcript].reverse().find((e) => e.role === 'challenger' && e.round === 0)?.text ?? '' : ''
-    mirrorMain(parent, session, `📌 开题完成（进入交锋）\n- 建构者: ${chatDigest(bOpen, 2)}\n- 挑战者: ${chatDigest(cOpen, 2)}`)
+    mirrorMain(mirrorParent, session, `📌 开题完成（进入交锋）\n- 建构者: ${chatDigest(bOpen, 2)}\n- 挑战者: ${chatDigest(cOpen, 2)}`)
     // 按轮唤醒(ADR-0027):开题完成即唤醒一次(水位 0),让占位模型发开题主节点。
     // 唤醒失败不拦辩论——hold 侧水位已超已见会直接过,纯属早晚问题。
     try { notifyHoldSettled(session.id) } catch { /* 唤醒失败不拦交锋 */ }
@@ -1815,20 +1835,20 @@ export async function runHostDebate(
       const roundRec = session.rounds[session.rounds.length - 1]
       if (roundRec) {
         // 里程碑主节点:host 直写展开气泡,不依赖模型转发(v0.15)。
-        mirrorMain(parent, session, roundMirrorText(session, roundNo))
+        mirrorMain(mirrorParent, session, roundMirrorText(session, roundNo))
       }
       if (verdict === 'framework_aligned') {
         const gates = evaluateStopGates(session.rounds, session.config.maxRounds)
         const unmet = gates.unmet.length > 0 ? ` 未满足: ${gates.unmet.join(', ')}` : ''
         setProgress(session, `第 ${r}/${session.config.maxRounds} 轮双方答案一致,但仅为框架一致(未过最小轮次/门控),继续验证${unmet}`)
-        mirror(parent, session, `⚠️ 第 ${r} 轮双方 agree 同一答案,但仅为框架一致(待验证),不记为收敛——继续验证。${unmet}`)
+        mirror(mirrorParent, session, `⚠️ 第 ${r} 轮双方 agree 同一答案,但仅为框架一致(待验证),不记为收敛——继续验证。${unmet}`)
       } else if (verdict === 'convergence') {
         stop = 'convergence'
         const atCap = r >= session.config.maxRounds
         setProgress(session, atCap
           ? `第 ${r} 轮双方认可同一答案,但这已经是上限轮(${session.config.maxRounds} 轮):压线收敛`
           : `第 ${r}/${session.config.maxRounds} 轮双方认可同一答案,提前停机`)
-        mirror(parent, session, atCap
+        mirror(mirrorParent, session, atCap
           ? `✅ 第 ${r} 轮双方 agree 同一答案,但上限就是 ${session.config.maxRounds} 轮——这是压线共识,不是提前收敛。轮数给得刚好还是偏紧,看收尾陈述里的提示再定。进入制图。`
           : `✅ 共识收敛:第 ${r} 轮双方 agree 同一答案,交锋提前结束,进入制图。`)
         break
@@ -1841,12 +1861,12 @@ export async function runHostDebate(
         const looped = !isStalled && isTopicLoop(session.rounds)
         if (verdict === 'evidence_insufficient') {
           setProgress(session, `第 ${r}/${session.config.maxRounds} 轮证据不足,停止继续辩论`)
-          mirror(parent, session, `🛑 证据不足:第 ${r} 轮未满足收敛门(证据/可核验性不足),进入制图。`)
+          mirror(mirrorParent, session, `🛑 证据不足:第 ${r} 轮未满足收敛门(证据/可核验性不足),进入制图。`)
         } else {
           setProgress(session, looped
             ? `第 ${r}/${session.config.maxRounds} 轮议题循环(清单清不空、答案面不动),提前停机`
             : `第 ${r}/${session.config.maxRounds} 轮焦点停滞/无新增,提前停机`)
-          mirror(parent, session, looped
+          mirror(mirrorParent, session, looped
             ? `🛑 议题循环:第 ${r} 轮起连续多轮清单清不空、答案面不动(同一格子里换尺子打转),再谈只是烧轮次,提前收尾进入制图。结论面没动,不是没谈完。`
             : isStalled && stalled && stalled.length > 0
               ? `🛑 焦点停滞:第 ${r} 轮起未决清单连续两轮没变(仍是 ${stalled.length} 条),再谈也不会推进,提前收尾进入制图。`
@@ -1881,7 +1901,7 @@ export async function runHostDebate(
         }
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e)
-        mirror(parent, session, `⚠️ 制图 parent 注册失败(${why}),沿用原 parent 试跑;若仍失败将走结构化兜底。`)
+        mirror(mirrorParent, session, `⚠️ 制图 parent 注册失败(${why}),沿用原 parent 试跑;若仍失败将走结构化兜底。`)
       }
       await stepSynthesize(subagents, synthParent ?? parent, session, signal, {
         onStart: () => live.onStart('制图员写地图中…'),
@@ -1903,21 +1923,21 @@ export async function runHostDebate(
       session.error = `synthesizer-failed:${rec.message}`
       session.errorRecord = rec
       session.decisionSummary = buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-      mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——已用判定数据兜底收尾,全文见面板 transcript。${debugTailOf(session)}`)
-      mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)))
+      mirror(mirrorParent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——已用判定数据兜底收尾,全文见面板 transcript。${debugTailOf(session)}`)
+      mirrorMain(mirrorParent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)))
     }
     setProgress(session, '已完成')
     session.status = 'done'
     // 详细摘要与停机原因已随 finalStatement 作为唯一终局主节点直写;
     // 这里留一条折叠 trace 记录,不重复刷第二条大段气泡。
-    mirror(parent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 16).join('\n')}${debugTailOf(session)}`)
+    mirror(mirrorParent, session, `✅ 辩论总结（${stopReasonText(session)}）\n${(session.decisionSummary ?? '').split('\n').slice(0, 16).join('\n')}${debugTailOf(session)}`)
     // 结论文档(ADR-0019):先落盘再报路径。
     // 顺序不能反——路径先说出口而文件其实没写成,比不报路径更糟。
     const rel = await writeReport(session)
     if (rel !== null) {
-      mirror(parent, session, `📄 结论文档已存:\`${rel}\`\n(工作区 ${session.config.targetCwd ?? '?'};对话区这条消息会被上下文压缩,文件不会——以后直接读这个文件就能拿回全文)${debugTailOf(session)}`)
+      mirror(mirrorParent, session, `📄 结论文档已存:\`${rel}\`\n(工作区 ${session.config.targetCwd ?? '?'};对话区这条消息会被上下文压缩,文件不会——以后直接读这个文件就能拿回全文)${debugTailOf(session)}`)
     } else if (session.reportError !== null && session.reportError !== 'no-target-cwd') {
-      mirror(parent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。${debugTailOf(session)}`)
+      mirror(mirrorParent, session, `⚠️ 结论文档没能落盘(${session.reportError});完整记录仍在辩论面板里。${debugTailOf(session)}`)
     }
     await persist(ctx, session)
     // 前台占位收尾(ADR-0027):唤醒 hold 等待者后一个宏任务收 turn。
@@ -1932,8 +1952,8 @@ export async function runHostDebate(
       session.error = null
       session.errorRecord = null
       if (p?.session) {
-        mirrorMain(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。`)
-        mirror(p, session, `🛑 中止明细${debugTailOf(session)}`)
+        mirrorMain(mirrorParent ?? p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。`)
+        mirror(mirrorParent ?? p, session, `🛑 中止明细${debugTailOf(session)}`)
       }
     } else {
       session.status = 'failed'
@@ -1941,8 +1961,8 @@ export async function runHostDebate(
       session.error = rec.message
       session.errorRecord = rec
       if (p?.session) {
-        mirrorMain(p, session, `❌ 辩论失败：${rec.message}\n建议：${rec.action}`)
-        mirror(p, session, `❌ 失败明细（${rec.code}@${rec.stage}）${debugTailOf(session)}`)
+        mirrorMain(mirrorParent ?? p, session, `❌ 辩论失败：${rec.message}\n建议：${rec.action}`)
+        mirror(mirrorParent ?? p, session, `❌ 失败明细（${rec.code}@${rec.stage}）${debugTailOf(session)}`)
       }
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
@@ -1968,6 +1988,9 @@ export async function runHostDebate(
     }
     if (pair) {
       try { await pair.dispose() } catch { /* 常驻回收失败不影响结果 */ }
+    }
+    if (resumedMirror) {
+      try { await resumedMirror.dispose() } catch { /* 恢复会话回收失败不影响结果 */ }
     }
     if (owned) {
       try { await owned.dispose() } catch { /* 自建 parent 回收失败不影响结果 */ }
@@ -2542,6 +2565,17 @@ export default {
           controllers.set(session.id, ctl)
           void runHostDebate(ctx, session, hint, sid, ctl.signal)
           return writeJson(res, { ok: true, id: session.id })
+        },
+      },
+      {
+        kind: 'exact',
+        path: '/dsh-session-enhance/api/active',
+        handler: async (_req, res) => {
+          // 面板刷新/重开后自动找回仍在跑的辩论,避免"辩论中对话框和气泡不见"。
+          const active = [...sessions.values()]
+            .filter((s) => s.status === 'running')
+            .sort((a, b) => b.createdAt - a.createdAt)[0]
+          return writeJson(res, { ok: true, id: active?.id ?? null, progress: active?.progress ?? null })
         },
       },
       {
