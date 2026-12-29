@@ -995,16 +995,21 @@ export async function refineQuestionWithAi(input: {
   const prompt = buildQuestionRefinePrompt({ candidate, context: auto.context, fallbackQuestion: auto.question })
   // 提炼用独立短超时(20s):这是启动前的增强调用,不能跟着 6min 的辩论步长一起挂住。
   const refineSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
+  let raw = ''
   try {
-    const raw = await askSubagent(subagents, parent, sessionId, 'builder', prompt, route, refineSignal)
-    const refined = validateRefinedQuestion(raw, candidate)
-    if (refined === null || refined === candidate) return auto
-    const { questionType, lenses } = classifyQuestion(refined)
-    return { ...auto, question: refined, questionType, lenses }
-  } catch {
-    // 提炼是增强,不是硬依赖:超时/不可用不阻断辩论。
+    raw = await askSubagent(subagents, parent, sessionId, 'builder', prompt, route, refineSignal)
+  } catch (e) {
+    if (force) throw e
+    // 非显式路径(保留给未来自动触发)才是增强,失败回落。
     return auto
   }
+  const refined = validateRefinedQuestion(raw, candidate)
+  if (refined === null || refined === candidate) {
+    if (force) return { ...auto, question: '' }
+    return auto
+  }
+  const { questionType, lenses } = classifyQuestion(refined)
+  return { ...auto, question: refined, questionType, lenses }
 }
 
 /** 取最近一条 user 消息文本(触发语/镜像/里程碑主节点除外,新旧前缀都过滤)。 */
@@ -2583,7 +2588,8 @@ export default {
               signal: ctl.signal,
               force: true,
             })
-            if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未返回有效的新表述(超时或输出不合规),请重试或手工修改论题' })
+            if (out.question === '') return writeJson(res, { ok: false, error: 'AI 未返回有效的新表述(超时或输出不合规),请重试或手工修改论题' })
+            if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未能给出更好的表述,请手工修改论题后重试' })
             return writeJson(res, { ok: true, question: out.question, questionType: out.questionType })
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
