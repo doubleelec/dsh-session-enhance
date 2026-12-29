@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, shouldMinimizeOnDismiss } from '../../src/client/dialogLayout'
+import { canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -74,23 +74,27 @@ describe('clampStoredHeight/clampStoredWidth', () => {
   })
 })
 
-describe('shouldMinimizeOnDismiss', () => {
-  it('minimizes only while a debate is actually running or starting', () => {
-    expect(shouldMinimizeOnDismiss('running')).toBe(true)
-    expect(shouldMinimizeOnDismiss('polling')).toBe(true)
+describe('canCloseDebatePanel', () => {
+  it('allows closing in idle/ended states and disables close only while running/starting', () => {
+    expect(canCloseDebatePanel('running')).toBe(false)
+    expect(canCloseDebatePanel('polling')).toBe(false)
     for (const s of ['idle', 'done', 'failed', 'stopped']) {
-      expect(shouldMinimizeOnDismiss(s)).toBe(false)
+      expect(canCloseDebatePanel(s)).toBe(true)
     }
   })
 
-  it('keeps a close control on the minimized bubble in every status', () => {
+  it('uses the same close semantics for header X, bubble X, Esc and idle Cancel', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const mini = jsx.slice(jsx.indexOf('if (minimized)'), jsx.indexOf('const overlayStyle'))
-    expect(mini).toContain("className={C('dshe-mini-close')}")
-    expect(mini).toContain('props.onClose()')
-    expect(mini).not.toContain('{ended && (')
     const header = jsx.slice(jsx.indexOf("className={C('dshe-header')}"), jsx.indexOf("className={C('dshe-body')}"))
-    expect(header).toContain('shouldMinimizeOnDismiss(status)')
-    expect(header).toContain('props.onClose()')
+    const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
+    for (const part of [mini, header]) {
+      expect(part).toContain('canCloseDebatePanel(status)')
+      expect(part).toContain('props.onClose')
+    }
+    expect(header).toContain('setMinimized(true)')
+    expect(actions).toContain("tr('btn.cancel')")
+    expect(actions).toContain('props.onClose')
+    expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
   })
 })

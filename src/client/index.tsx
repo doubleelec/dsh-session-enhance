@@ -33,7 +33,7 @@ import {
   clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth,
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
   loadMiniPos, saveMiniPos, clampMiniPos,
-  shouldMinimizeOnDismiss,
+  canCloseDebatePanel,
 } from './dialogLayout'
 
 const C = (k: string): string => styles[k] ?? k
@@ -74,8 +74,8 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': '前台占位 turn 已起(发起会话进入运行态)', 'hold.off': '前台占位未拉起(进度走面板+直播)',
     'hold.miniOn': '占位中', 'hold.miniOff': '未占位',
     'interrupt.mark': '⛔ 此处被打断(后续实录是停机前已写完的,之后无新增)',
-    'btn.start': '开始辩论', 'btn.stop': '停止', 'btn.close': '关闭',
-    'btn.closeKeep': '关闭面板(后台辩论继续)', 'btn.minimizeKeep': '收起(后台辩论继续)',
+    'btn.start': '开始辩论', 'btn.cancel': '取消', 'btn.stop': '停止', 'btn.close': '关闭',
+    'btn.closeDisabled': '辩论进行中,请先停止辩论再关闭',
     'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
     'btn.interrupt': '一键双停', 'btn.interruptTip': '连发起会话的 turn 一起停(用户刚说的话留着),后台辩论同步中止',
     'st.idle': '就绪', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
@@ -137,8 +137,8 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': 'foreground placeholder turn raised (parent session running)', 'hold.off': 'no foreground placeholder (progress via panel+live mirror)',
     'hold.miniOn': 'holding', 'hold.miniOff': 'no hold',
     'interrupt.mark': '⛔ interrupted here (entries below were finished before stop, nothing after)',
-    'btn.start': 'Start debate', 'btn.stop': 'Stop', 'btn.close': 'Close',
-    'btn.closeKeep': 'Close panel (debate keeps running)', 'btn.minimizeKeep': 'Minimize (debate keeps running)',
+    'btn.start': 'Start debate', 'btn.cancel': 'Cancel', 'btn.stop': 'Stop', 'btn.close': 'Close',
+    'btn.closeDisabled': 'Stop the debate before closing',
     'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
     'btn.interrupt': 'Interrupt both', 'btn.interruptTip': 'Stop the parent turn too (keep what the user just said), abort the background debate',
     'st.idle': 'Ready', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
@@ -421,10 +421,9 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       let handled = false
       setFullscreen((v) => { if (v) { handled = true; return false } return v })
       if (handled) return
-      setMinimized((v) => { if (v) { handled = true; return false } return v })
-      if (handled) return
-      if (shouldMinimizeOnDismiss(statusRef.current)) setMinimized(true)
-      else onCloseRef.current()
+      // Esc 与 ✕ 语义一致:关闭面板;运行中禁用(与标题栏/胶囊 ✕ 同一门槛)。
+      if (!canCloseDebatePanel(statusRef.current)) return
+      onCloseRef.current()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -697,8 +696,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       prefillQuestion = ''
       prefillSid = ''
       // 建单成功即最小化:辩论是后台长任务,面板缩成右下角胶囊(带 running 绿点),
-      // 进度走对话区 mirror + 胶囊点回。running 态点 ✕ / Esc 只收起(不中断后台),
-      // 就绪 / 结束态点 ✕ 或胶囊 ✕ 才真关闭面板。
+      // 进度走对话区 mirror + 胶囊点回。— 负责收起;✕ / Esc 固定是关闭面板,
+      // 运行中两处 ✕ 与 Esc 均禁用,先停辩论再关,避免丢失跟局入口。
       setMinimized(true)
       // 建单的 id 自己知道,直接跟局看实况(轮询 transcript 即时追加,自动滚到底)。
       setFollowId(r.id)
@@ -838,7 +837,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 占位态(ADR-0027)也露半句:真跑验证第 2 步不用展开面板就能看"已起/未拉起"。
   if (minimized) {
     const ended = status === 'done' || status === 'failed' || status === 'stopped'
-    const active = shouldMinimizeOnDismiss(status)
     const miniLabel = status === 'running' ? tr('minimized.running') : ended ? tr('minimized.done') : tr(`st.${status}`)
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
     const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
@@ -891,9 +889,10 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <button
           type="button"
           className={C('dshe-mini-close')}
+          disabled={!canCloseDebatePanel(status)}
           onClick={(e) => { e.stopPropagation(); props.onClose() }}
-          aria-label={active ? tr('btn.closeKeep') : tr('btn.close')}
-          title={active ? tr('btn.closeKeep') : tr('btn.close')}
+          aria-label={tr('btn.close')}
+          title={canCloseDebatePanel(status) ? tr('btn.close') : tr('btn.closeDisabled')}
         >✕</button>
       </div>
     )
@@ -918,9 +917,10 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <button className={C('dshe-hbtn')} onClick={() => setMinimized(true)} title={tr('btn.minimize')} aria-label={tr('btn.minimize')}>—</button>
         <button
           className={C('dshe-close')}
-          onClick={() => { if (shouldMinimizeOnDismiss(status)) setMinimized(true); else props.onClose() }}
-          aria-label={shouldMinimizeOnDismiss(status) ? tr('btn.minimizeKeep') : tr('btn.close')}
-          title={shouldMinimizeOnDismiss(status) ? tr('btn.minimizeKeep') : tr('btn.close')}
+          disabled={!canCloseDebatePanel(status)}
+          onClick={props.onClose}
+          aria-label={tr('btn.close')}
+          title={canCloseDebatePanel(status) ? tr('btn.close') : tr('btn.closeDisabled')}
         >✕</button>
       </div>
       <div className={C('dshe-body')}>
@@ -1036,7 +1036,10 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
               </>
             : (status === 'done' || status === 'failed' || status === 'stopped')
               ? <button className={C('dshe-start')} onClick={() => setMinimized(true)}>收起</button>
-              : <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>}
+              : <div className={C('dshe-btnrow')}>
+                  <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>
+                  <button className={C('dshe-start')} onClick={props.onClose}>{tr('btn.cancel')}</button>
+                </div>}
         </div>
         {sessionId !== null && status === 'done' && turns.length > 0 && (
           <div className={C('dshe-field')}>

@@ -63,6 +63,16 @@
   color: var(--dsw-alias-label-primary, #e8e8e8);
 }
 
+.dshe-close:disabled,
+.dshe-mini-close:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+.dshe-mini-close:disabled:hover {
+  color: var(--dsw-alias-label-secondary, #bdbdbd);
+}
+
 /* 标题栏小按钮:全屏/最小化,与关闭同风格但字号更小 */
 .dshe-hbtn {
   border: 0;

@@ -146,10 +146,10 @@ export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: num
 }
 
 /**
- * ✕ / Esc 该"收起"还是"真关闭":只有辩论真在跑时才收起(保留胶囊继续看进度);
- * 就绪 / 已完成 / 失败 / 已停止一律真关闭。否则就绪态点 ✕ 只是变成无关闭按钮的
- * "⚔ 就绪"胶囊,面板再也关不掉(实测 bug)。
+ * ✕ / Esc 一律只表示"关闭面板"(不中断后台辩论),— 才是"收起为胶囊"。
+ * 语义固定,不随状态改名;只在辩论真在跑 / 开局中时禁用关闭,避免用户关掉面板后
+ * 丢失跟局入口(后台辩论还在跑却找不到停止按钮)。就绪态允许关闭,并有显式「取消」。
  */
-export function shouldMinimizeOnDismiss(status: string): boolean {
-  return status === 'running' || status === 'polling'
+export function canCloseDebatePanel(status: string): boolean {
+  return status !== 'running' && status !== 'polling'
 }
