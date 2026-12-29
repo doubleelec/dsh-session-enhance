@@ -2529,6 +2529,10 @@ export default {
           const subagents = get('subagents') as SubagentsLike | undefined
           const agents = get('agents') as AgentsLike | undefined
           if (!subagents) return writeJson(res, { ok: false, error: 'subagents service unavailable' })
+          const routeRaw = body.route as { provider?: unknown; model?: unknown } | undefined
+          const route = typeof routeRaw?.provider === 'string' && typeof routeRaw?.model === 'string'
+            ? { provider: routeRaw.provider, model: routeRaw.model }
+            : DEFAULT_CONFIG.synthesizer
           let parent: ParentAgent | undefined
           if (sid !== '') {
             try { parent = (agents?.get(sid) ?? undefined) as ParentAgent | undefined } catch { /* 取不到走活体列表 */ }
@@ -2539,13 +2543,31 @@ export default {
             try {
               const live = (agents as AgentsLike).list() ?? []
               parent = live.find((a) => typeof (a as ParentAgent)?.session?.id === 'string') as ParentAgent | undefined
-            } catch { /* 列表不可用则报错 */ }
+            } catch { /* 列表不可用则自建 */ }
           }
-          if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:请先打开一个目标会话再优化提示词' })
-          const routeRaw = body.route as { provider?: unknown; model?: unknown } | undefined
-          const route = typeof routeRaw?.provider === 'string' && typeof routeRaw?.model === 'string'
-            ? { provider: routeRaw.provider, model: routeRaw.model }
-            : DEFAULT_CONFIG.synthesizer
+          let refineOwned: { dispose(): Promise<void> } | null = null
+          if (!parent?.session && agents) {
+            // 连活体会话都没有(比如直接从 3090 面板起、未先打开任何 web 会话):
+            // 自建满血 parent 只用来跑一次只读的提示词提炼,用完即 dispose。
+            try {
+              const full = await createFullParent(ctx, agents, `se-refine-parent-${Date.now().toString(36)}`, route, AbortSignal.timeout(25_000))
+              refineOwned = { dispose: full.dispose }
+              parent = full.agent
+            } catch (e) {
+              const why = e instanceof Error ? e.message : String(e)
+              return writeJson(res, { ok: false, error: `no-live-agent:自建提炼 parent 失败(${why}),请先打开一个会话再试` })
+            }
+          }
+          if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:agents 服务不可用,无法优化提示词' })
+          // 提炼链路(askSubagent.startActivation)要求 parent 在 agents 表里;自建 parent 已注册,
+          // 但若借用的活体不在表里,仍会炸——此处核对一次,必要时同样自建。
+          if (!refineOwned && agents && !(parent as { id?: unknown }).id) {
+            try {
+              const full = await createFullParent(ctx, agents, `se-refine-parent-${Date.now().toString(36)}`, route, AbortSignal.timeout(25_000))
+              refineOwned = { dispose: full.dispose }
+              parent = full.agent
+            } catch { /* 保留原 parent,由下方报错透出 */ }
+          }
           const baseAuto = resolveAuto(readParentEvents(parent), question)
           const ctl = new AbortController()
           let timedOut = false
@@ -2568,6 +2590,7 @@ export default {
             return writeJson(res, { ok: false, error: timedOut ? '优化超时(25s),请重试或手工修改论题' : `优化失败:${msg}` })
           } finally {
             clearTimeout(timer)
+            if (refineOwned) { try { await refineOwned.dispose() } catch { /* 回收失败不影响提炼结果 */ } }
           }
         },
       },
