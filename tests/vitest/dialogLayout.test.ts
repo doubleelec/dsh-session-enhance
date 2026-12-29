@@ -101,6 +101,14 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
   })
 
+  it('expands the result panel when polling reaches a terminal state', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const poll = jsx.slice(jsx.indexOf('const poll = useCallback'), jsx.indexOf('版本对账取数'))
+    expect(poll).toContain("s.status === 'done' || s.status === 'failed' || s.status === 'stopped'")
+    expect(poll).toContain('setMinimized(false)')
+    expect(poll).not.toContain('setMinimized(true)')
+  })
+
   it('labels the idle state clearly as not started', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     expect(jsx).toContain("'st.idle': '辩论未开始'")

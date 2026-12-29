@@ -593,7 +593,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       if (s.status === 'done' || s.status === 'failed' || s.status === 'stopped') {
         if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
         if (s.status === 'failed') setError(s.error ?? 'failed')
-        setMinimized(true)
+        // 结束不自动收起成胶囊:展开结果让用户直接查看,想收起/关闭由用户手动操作。
+        setMinimized(false)
       }
     } catch (e) {
       setError(String(e))
@@ -699,7 +700,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       prefillSid = ''
       // 建单成功即最小化:辩论是后台长任务,面板缩成右下角胶囊(带 running 绿点),
       // 进度走对话区 mirror + 胶囊点回。— 负责收起;✕ / Esc 固定是关闭面板,
-      // 运行中两处 ✕ 与 Esc 均禁用,先停辩论再关,避免丢失跟局入口。
+      // 未开始/运行中两处 ✕ 与 Esc 均禁用,避免丢草稿或跟局入口;结束自动展开看结果。
       setMinimized(true)
       // 建单的 id 自己知道,直接跟局看实况(轮询 transcript 即时追加,自动滚到底)。
       setFollowId(r.id)
