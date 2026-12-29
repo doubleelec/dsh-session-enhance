@@ -46,6 +46,10 @@ import {
   missingSections,
   isMirrorNoise,
   isContinuationHint,
+  isHoldControlText,
+  needsQuestionRefinement,
+  buildQuestionRefinePrompt,
+  validateRefinedQuestion,
   evaluateStopGates,
   changeSimilarity,
   type DebateRound,
@@ -55,7 +59,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_SOURCE_MARKER, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, refineQuestionWithAi, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_SOURCE_MARKER, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -334,6 +338,56 @@ describe('resolveAuto', () => {
       // 背景包不再混入无信息承接语。
       expect(auto.context).toBe('这两个 ETF 哪个更适合做电力基建？')
     }
+  })
+  it('混合消解:触发判定只管初筛,控制语确定性拦截,AI 结果做校验', () => {
+    // 触发:含指代 + 继续/再辩指令(不管人类怎么组合)
+    for (const t of ['请再次就这个问题辩论吧。', '再就这个聊一轮', '把前面那个再过一遍', '继续']) {
+      expect(needsQuestionRefinement(t)).toBe(true)
+    }
+    // 自包含问题不触发 AI
+    for (const t of ['这两个 ETF 哪个更适合做电力基建？', '主库延迟高怎么办', '上 K8s?']) {
+      expect(needsQuestionRefinement(t)).toBe(false)
+    }
+    // 机器控制语确定性拦截
+    expect(isHoldControlText('开放辩论「x」已在后台启动,会话 id 是 se-1。请循环执行：调用 debate_hold_foreground')).toBe(true)
+    expect(isHoldControlText('这两个 ETF 哪个更适合做电力基建？')).toBe(false)
+    // 校验:合法重写通过;空/UNRESOLVED/控制语/仍是指代全拒绝
+    const fb = '这两个 ETF 哪个更适合做电力基建？'
+    expect(validateRefinedQuestion('若必须在 159611 与 159326 中二选一，应选哪个？', fb)).toBe('若必须在 159611 与 159326 中二选一，应选哪个？')
+    for (const bad of ['', 'UNRESOLVED', '请循环执行 debate_hold_foreground', '请再次就这个问题辩论吧']) {
+      expect(validateRefinedQuestion(bad, fb)).toBeNull()
+    }
+    expect(buildQuestionRefinePrompt({ candidate: '请再次就这个问题辩论吧', context: fb, fallbackQuestion: fb })).toContain('UNRESOLVED')
+  })
+  it('refineQuestionWithAi:指代触发 AI 改写;自包含问题与控制语零调用;模型失败回落', async () => {
+    const events = [
+      { type: 'user/message', data: { content: '这两个 ETF 哪个更适合做电力基建？' } },
+      { type: 'user/message', data: { content: '请再次就这个问题辩论吧。' } },
+    ]
+    const base = resolveAuto(events, '')
+    const calls: string[] = []
+    const reply = '若必须在 159611 与 159326 中二选一做“电力行业ETF”单一持仓，应选哪个？'
+    const subs = {
+      startActivation: async (spec: any) => {
+        calls.push(String(spec.request.prompt[0].text))
+        return { result: Promise.resolve({ output: [{ type: 'text', text: reply }], stopReason: 'completed' }), dispose: async () => {} }
+      },
+    }
+    const parent = { session: { id: 'p1', snapshotEvents: () => events } }
+    const out = await refineQuestionWithAi({ auto: base, hint: '请再次就这个问题辩论吧。', subagents: subs as any, parent: parent as any, sessionId: 's1', route: { provider: 'local-proxy', model: 'free-auto' }, signal: new AbortController().signal })
+    expect(calls.length).toBe(1)
+    expect(out.question).toBe(reply)
+    expect(out.questionType).toBe('selection')
+    // 自包含问题不调 AI
+    calls.length = 0
+    const plain = resolveAuto([{ type: 'user/message', data: { content: '主库延迟高怎么办' } }], '')
+    const out2 = await refineQuestionWithAi({ auto: plain, hint: '主库延迟高怎么办', subagents: subs as any, parent: parent as any, sessionId: 's1', route: { provider: 'local-proxy', model: 'free-auto' }, signal: new AbortController().signal })
+    expect(calls.length).toBe(0)
+    expect(out2.question).toBe('主库延迟高怎么办')
+    // 模型炸了回落 baseAuto
+    const badSubs = { startActivation: async () => { throw new Error('model down') } }
+    const out3 = await refineQuestionWithAi({ auto: base, hint: '请再次就这个问题辩论吧。', subagents: badSubs as any, parent: parent as any, sessionId: 's1', route: { provider: 'local-proxy', model: 'free-auto' }, signal: new AbortController().signal })
+    expect(out3.question).toBe(base.question)
   })
   it('承接语+system-reminder+闲聊后回落到真实用户问题', () => {
     const events = [

@@ -26,7 +26,7 @@ import { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, v
 export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, visibleNamesOf, cageLabel, scopedToolGuard, askSubagent, askSubagentWithRepair, turnVerdict, STEP_STALL_MS, STEP_HARD_CAP_MS, PROGRESS_POLL_MS } from './host/cage'
 import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
-import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage, classifyDebateError } from './debate/debate'
+import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, isHoldControlText, needsQuestionRefinement, buildQuestionRefinePrompt, validateRefinedQuestion, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage, classifyDebateError } from './debate/debate'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -962,12 +962,47 @@ export function normalizeConfig(body: Record<string, unknown>): { config: Debate
  * hint 是承接语(只有指代、没有实质问题,如"就以上问题继续辩论")则视为无 hint:
  * question 本该是对用户意图理解后的清晰描述,不是一句指代(S15)。
  */
+/** 同步基线解析(纯函数):AI 提炼是 runHostDebate 里的可选增强层。 */
 export function resolveAuto(events: { type: string; data?: unknown }[], hint: string): NonNullable<DebateConfig['auto']> {
-  const usableHint = isContinuationHint(hint) ? '' : hint.trim()
+  // 机器生成的 hold 控制语绝不能当问题,也不送进 AI 提炼。
+  const cleanHint = isHoldControlText(hint) ? '' : hint.trim()
+  const usableHint = isContinuationHint(cleanHint) ? '' : cleanHint
   const question = usableHint !== '' ? usableHint : lastUserText(events)
   const { questionType, lenses } = classifyQuestion(question)
   const context = extractSessionContext(events)
   return { question, questionType, lenses, context }
+}
+
+/**
+ * 混合式指代消解(ADR-0044):只在 needsQuestionRefinement 触发时花一次 AI one-shot,
+ * 正常自包含问题零额外开销。模型失败/超时/输出不合规一律回退同步解析结果。
+ */
+export async function refineQuestionWithAi(input: {
+  auto: NonNullable<DebateConfig['auto']>
+  hint: string
+  subagents: SubagentsLike
+  parent: ParentAgent
+  sessionId: string
+  route: { provider: string; model: string }
+  signal: AbortSignal
+}): Promise<NonNullable<DebateConfig['auto']>> {
+  const { auto, hint, subagents, parent, sessionId, route, signal } = input
+  if (isHoldControlText(hint)) return auto
+  const candidate = hint.trim() !== '' ? hint.trim() : auto.question
+  if (!needsQuestionRefinement(candidate) || signal.aborted) return auto
+  const prompt = buildQuestionRefinePrompt({ candidate, context: auto.context, fallbackQuestion: auto.question })
+  // 提炼用独立短超时(20s):这是启动前的增强调用,不能跟着 6min 的辩论步长一起挂住。
+  const refineSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
+  try {
+    const raw = await askSubagent(subagents, parent, sessionId, 'builder', prompt, route, refineSignal)
+    const refined = validateRefinedQuestion(raw, auto.question)
+    if (refined === null || refined === candidate) return auto
+    const { questionType, lenses } = classifyQuestion(refined)
+    return { ...auto, question: refined, questionType, lenses }
+  } catch {
+    // 提炼是增强,不是硬依赖:超时/不可用不阻断辩论。
+    return auto
+  }
 }
 
 /** 取最近一条 user 消息文本(触发语/镜像/里程碑主节点除外,新旧前缀都过滤)。 */
@@ -1532,13 +1567,23 @@ export async function runHostDebate(
     const parentEvents = readParentEvents(parent)
     const historyEvents = owned !== null ? readRealSessionEvents(sid) : []
     const autoEvents = historyEvents.length > 0 ? historyEvents : parentEvents
-    session.config.auto = resolveAuto(autoEvents, hint)
-    const auto = session.config.auto
-    // 防递归:占位拉起语/hold 指令混入输入时绝不能起新局(否则会把指令当辩题死循环)。
-    if (auto.question !== '' && (/debate_hold_foreground|已后台启动|请循环执行/.test(auto.question) || /^开放辩论/.test(auto.question.trim()))) {
+    const baseAuto = resolveAuto(autoEvents, hint)
+    // 防递归:机器生成的 hold 控制语确定性拦死,绝不进入 AI 提炼流程。
+    if (isHoldControlText(baseAuto.question) || isHoldControlText(hint)) {
       throw new Error('hold-prompt-as-question:输入内容看起来是上一轮的占位/hold 指令,不是新辩题——请直接写下要辩论的问题,或在 3080/3090 重新打开会话再试')
     }
-    if (auto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
+    if (baseAuto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
+    // 混合式消解:正则触发 → AI 结合上下文把指代题提炼成具体问题 → 校验防漂移;失败回落 baseAuto。
+    session.config.auto = await refineQuestionWithAi({
+      auto: baseAuto,
+      hint,
+      subagents,
+      parent,
+      sessionId: session.id,
+      route: session.config.synthesizer,
+      signal,
+    })
+    const auto = session.config.auto
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
     if (sidMismatch) {

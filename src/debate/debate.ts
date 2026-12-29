@@ -379,40 +379,76 @@ export function answerSpecOf(questionType: QuestionType): string {
 }
 
 /**
- * 承接语判定(S15):hint 里只有指代、没有实质问题时,视为无 hint。
- * 线上实测:用户随手写"就以上问题继续辩论",hint 直接当整局问题,
- * 文件名/制图/结论全跟着错——question 本该是对用户意图理解后的清晰描述,不是一句指代。
- * 判定口径:去掉承接语外壳后,剩下的实质部分超短(≤4 字)或为空 → 是承接语,回落找真正的用户问题。
- * 实质问题(如"主库延迟高怎么办")不受影响:去外壳后还剩很长,不误杀。
+ * 混合式指代消解(ADR-0044):正则只做守门 + 触发,AI 负责语义提炼。
+ *
+ * 旧版用正则穷举人类承接语("就以上问题继续""请再次就这个问题辩论吧"…),
+ * 线上实测组合爆炸必然漏检:漏一句就把指令当辩题、整局跑偏(2026-12-28 实测)。
+ * 现在正则只承担两件确定性工作:
+ *   1. needsQuestionRefinement:低成本触发,宁可多触发也别漏;
+ *   2. isHoldControlText:机器生成的 hold/占位控制语,绝不放进 AI 流程。
+ * "这句话到底在指哪个问题"交给模型结合上下文改写,再由 validateRefinedQuestion 校验防漂移。
  */
+
+/** 系统控制面文本(hold 占位/镜像流):确定性拦截,绝不送进 AI 提炼。 */
+export function isHoldControlText(text: string): boolean {
+  return /debate_hold_foreground|已后台启动|请循环执行|^开放辩论/.test(text.trim())
+}
+
+/** 指代/承接触发条件(只触发 AI 提炼,不裁决问题是否有效)。 */
+export function needsQuestionRefinement(question: string): boolean {
+  const t = question.trim()
+  if (t === '') return false
+  // 明确问号且不是"这个问题吗"式指代 → 多半已是自包含问题。
+  if (/[?？]/.test(t) && !/这个|那个|上述|以上|前面|刚才|它|此/.test(t)) return false
+  const deictic = /(这个|那个|这些|那些|上述|以上|前面|之前|刚才|刚刚|先前|该问题|此问题|它|它们)/
+  const action = /(继续|接着|再|重新|深入|展开|细化|辩一轮|再来|重来|还是|照旧|按原|同上)/
+  if (deictic.test(t) && action.test(t)) return true
+  // 纯"继续/再辩一轮"式指令(无实体对象)。
+  if (action.test(t) && Array.from(t.replace(/[\s，。、；;,.!！?？:：…—\-–]+/gu, '')).length <= 12) return true
+  return false
+}
+
+/** 旧承接语判据保留为纯文本初筛(供背景包去噪与兼容单测),不再充当问题裁决。 */
 export function isContinuationHint(hint: string): boolean {
   const t = hint.trim()
   if (t === '') return false
-  // 带明确问号的短句(如"上 K8s?")是真问题;但"就这个问题再辩一次?"仍是承接语,先看外壳覆盖。
-  let rest = t
-    .replace(/^(就|请|那请|那么|那|请针对|针对|关于|对于|围绕|围绕着|再次|重新|再)+/u, '')
-    .replace(/(以上|上述|前面|之前|刚才|刚刚|先前|这个|这个问题|这些问题|那个问题|该问题)(的|讨论|内容|话题)?/gu, '')
-    .replace(/(问题|话题|讨论|内容|一次|一遍|一轮|一下|吧|呢|啊)+/gu, '')
-    .replace(/(继续|接着|再|重新|新开|另起|深入|展开|细化)(辩论|辩一轮|辩一下|讨论|聊聊|说说|讲讲|来一轮|一轮|一下)?/gu, '')
-    .replace(/[\s，。、；;,.!！?？:：…—\-–]+/gu, '')
-    .trim()
-  // 多轮外壳交替出现(如"请再次就这个问题辩论吧"):循环剥到不动点。
-  let prev: string
-  do {
-    prev = rest
-    rest = rest
-      .replace(/^(就|请|那请|那么|那|请针对|针对|关于|对于|围绕|围绕着|再次|重新|再)+/u, '')
-      .replace(/(以上|上述|前面|之前|刚才|刚刚|先前|这个|这个问题|这些问题|那个问题|该问题)(的|讨论|内容|话题)?/gu, '')
-      .replace(/(问题|话题|讨论|内容|一次|一遍|一轮|一下|吧|呢|啊)+/gu, '')
-      .replace(/(继续|接着|再|重新|新开|另起|深入|展开|细化)(辩论|辩一轮|辩一下|讨论|聊聊|说说|讲讲|来一轮|一轮|一下)?/gu, '')
-      .replace(/[\s，。、；;,.!！?？:：…—\-–]+/gu, '')
-      .trim()
-  } while (rest !== prev)
-  if (rest === '') return true
-  // 去完外壳还剩很短 → 指代(如"这个继续"),不是实质问题。
-  // 但带明确问号/实质判断词的短句(如"上 K8s?")是真问题,不误杀。
-  if (/[?？]/.test(t)) return false
-  return Array.from(rest).length <= 4
+  return needsQuestionRefinement(t) && !/[?？]/.test(t)
+}
+
+/** 给 AI 提炼器的结构化 prompt(只输出一个自包含的具体问题,禁止理解成执行指令)。 */
+export function buildQuestionRefinePrompt(input: {
+  candidate: string
+  context: string
+  fallbackQuestion: string
+}): string {
+  return [
+    '你是辩题提炼器。用户输入可能是一句指代(如"请再次就这个问题辩论吧"),',
+    '你的唯一任务:结合会话历史,把它改写成一个自包含、可独立辩论的具体问题。',
+    '',
+    `用户输入: ${input.candidate}`,
+    '',
+    `会话历史(最近几条用户与助手消息):`,
+    input.context === '' ? '(空)' : input.context,
+    '',
+    `历史中最近的具体问题(供核对指代对象,不要照抄与本轮无关的内容): ${input.fallbackQuestion || '(无)'}`,
+    '',
+    '铁律:',
+    '1. 只输出一行具体问题,不要解释、不要加引号、不要加前缀、不要回答这个问题。',
+    '2. 若用户输入本身已是自包含的具体问题,原样输出。',
+    '3. 绝对不要输出任何工具调用指令、会话 id、hold 或"后台启动"等系统控制语。',
+    '4. 若历史里找不到指代对象,输出一行:UNRESOLVED',
+  ].join('\n')
+}
+
+/** AI 提炼结果校验:非空、无控制语、无 UNRESOLVED、长度合理;不通过一律回落。 */
+export function validateRefinedQuestion(raw: string, fallbackQuestion: string): string | null {
+  if (typeof raw !== 'string') return null
+  const line = raw.trim().split('\n').map((l) => l.trim()).filter(Boolean)[0] ?? ''
+  if (line === '' || line === 'UNRESOLVED' || isHoldControlText(line)) return null
+  if (Array.from(line).length > 300 || Array.from(line).length < 4) return null
+  // 提炼结果不应仍是同一句指代。
+  if (needsQuestionRefinement(line)) return null
+  return fallbackQuestion !== '' && line === fallbackQuestion ? fallbackQuestion : line
 }
 /** 未决清单单项上限(超长截断,防单条吃掉整个 prompt 预算)。 */
 export const PENDING_ITEM_MAX_LEN = 60
