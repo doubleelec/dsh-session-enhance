@@ -388,6 +388,11 @@ describe('resolveAuto', () => {
     const badSubs = { startActivation: async () => { throw new Error('model down') } }
     const out3 = await refineQuestionWithAi({ auto: base, hint: '请再次就这个问题辩论吧。', subagents: badSubs as any, parent: parent as any, sessionId: 's1', route: { provider: 'local-proxy', model: 'free-auto' }, signal: new AbortController().signal })
     expect(out3.question).toBe(base.question)
+    // 显式 force=true 时,自包含问题也允许 AI 润色/优化
+    calls.length = 0
+    const out4 = await refineQuestionWithAi({ auto: plain, hint: '主库延迟高怎么办', subagents: subs as any, parent: parent as any, sessionId: 's1', route: { provider: 'local-proxy', model: 'free-auto' }, signal: new AbortController().signal, force: true })
+    expect(calls.length).toBe(1)
+    expect(out4.question).toBe(reply)
   })
   it('承接语+system-reminder+闲聊后回落到真实用户问题', () => {
     const events = [

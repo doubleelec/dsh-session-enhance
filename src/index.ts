@@ -985,17 +985,19 @@ export async function refineQuestionWithAi(input: {
   sessionId: string
   route: { provider: string; model: string }
   signal: AbortSignal
+  /** 显式优化时即使不像指代也允许 AI 润色/澄清;启动链路不传此位。 */
+  force?: boolean
 }): Promise<NonNullable<DebateConfig['auto']>> {
-  const { auto, hint, subagents, parent, sessionId, route, signal } = input
+  const { auto, hint, subagents, parent, sessionId, route, signal, force = false } = input
   if (isHoldControlText(hint)) return auto
   const candidate = hint.trim() !== '' ? hint.trim() : auto.question
-  if (!needsQuestionRefinement(candidate) || signal.aborted) return auto
+  if (!force && !needsQuestionRefinement(candidate) || signal.aborted) return auto
   const prompt = buildQuestionRefinePrompt({ candidate, context: auto.context, fallbackQuestion: auto.question })
   // 提炼用独立短超时(20s):这是启动前的增强调用,不能跟着 6min 的辩论步长一起挂住。
   const refineSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
   try {
     const raw = await askSubagent(subagents, parent, sessionId, 'builder', prompt, route, refineSignal)
-    const refined = validateRefinedQuestion(raw, auto.question)
+    const refined = validateRefinedQuestion(raw, candidate)
     if (refined === null || refined === candidate) return auto
     const { questionType, lenses } = classifyQuestion(refined)
     return { ...auto, question: refined, questionType, lenses }
@@ -1573,16 +1575,9 @@ export async function runHostDebate(
       throw new Error('hold-prompt-as-question:输入内容看起来是上一轮的占位/hold 指令,不是新辩题——请直接写下要辩论的问题,或在 3080/3090 重新打开会话再试')
     }
     if (baseAuto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
-    // 混合式消解:正则触发 → AI 结合上下文把指代题提炼成具体问题 → 校验防漂移;失败回落 baseAuto。
-    session.config.auto = await refineQuestionWithAi({
-      auto: baseAuto,
-      hint,
-      subagents,
-      parent,
-      sessionId: session.id,
-      route: session.config.synthesizer,
-      signal,
-    })
+    // 论题以用户输入为准:AI 提炼只在用户点「提示词优化」时经 /api/refine-question 显式触发,
+    // 启动时绝不静默改写,避免多轮辩论跑在模型自作主张的题上。
+    session.config.auto = baseAuto
     const auto = session.config.auto
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
@@ -2510,6 +2505,44 @@ export default {
             // 占位工具注册实况:静默失败会让整条前台占位链消失,必须一眼可见。
             holdTool: { name: HOLD_TOOL_NAME, registered: holdToolRegistered, error: holdToolError },
           })
+        },
+      },
+      {
+        kind: 'exact',
+        path: '/dsh-session-enhance/api/refine-question',
+        handler: async (req, res) => {
+          const body = await readJsonBody(req)
+          const question = typeof body.question === 'string' ? body.question.trim() : ''
+          const sid = typeof body.sid === 'string' ? body.sid : ''
+          if (question === '') return writeJson(res, { ok: false, error: 'question required' })
+          if (isHoldControlText(question)) return writeJson(res, { ok: false, error: 'hold-prompt-as-question:这是系统占位指令,不是辩题' })
+          const get = (ctx as unknown as { get(name: string): unknown }).get.bind(ctx)
+          const subagents = get('subagents') as SubagentsLike | undefined
+          const agents = get('agents') as AgentsLike | undefined
+          if (!subagents) return writeJson(res, { ok: false, error: 'subagents service unavailable' })
+          const parent = sid !== '' ? (agents?.get(sid) ?? undefined) as ParentAgent | undefined : undefined
+          if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:请先在目标会话打开对话再优化提示词' })
+          const baseAuto = resolveAuto(readParentEvents(parent), question)
+          const ctl = new AbortController()
+          const timer = setTimeout(() => ctl.abort(), 25_000)
+          try {
+            const out = await refineQuestionWithAi({
+              auto: baseAuto,
+              hint: question,
+              subagents,
+              parent,
+              sessionId: `se-refine-${Date.now().toString(36)}`,
+              route: DEFAULT_CONFIG.synthesizer,
+              signal: ctl.signal,
+              force: true,
+            })
+            if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未能给出更好的表述,请手工修改论题后重试' })
+            return writeJson(res, { ok: true, question: out.question, questionType: out.questionType })
+          } catch (e) {
+            return writeJson(res, { ok: false, error: e instanceof Error ? e.message : String(e) })
+          } finally {
+            clearTimeout(timer)
+          }
         },
       },
       {

@@ -73,7 +73,7 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': '前台占位 turn 已起(发起会话进入运行态)', 'hold.off': '前台占位未拉起(进度走面板+直播)',
     'hold.miniOn': '占位中', 'hold.miniOff': '未占位',
     'interrupt.mark': '⛔ 此处被打断(后续实录是停机前已写完的,之后无新增)',
-    'btn.start': '开始辩论', 'btn.stop': '停止', 'btn.close': '关闭',
+    'btn.start': '开始辩论', 'btn.stop': '停止', 'btn.close': '关闭', 'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
     'btn.interrupt': '一键双停', 'btn.interruptTip': '连发起会话的 turn 一起停(用户刚说的话留着),后台辩论同步中止',
     'st.idle': '就绪', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
     'st.polling': '等待模型执行…', 'st.done': '已完成', 'st.failed': '失败', 'st.stopped': '已停止',
@@ -134,7 +134,7 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': 'foreground placeholder turn raised (parent session running)', 'hold.off': 'no foreground placeholder (progress via panel+live mirror)',
     'hold.miniOn': 'holding', 'hold.miniOff': 'no hold',
     'interrupt.mark': '⛔ interrupted here (entries below were finished before stop, nothing after)',
-    'btn.start': 'Start debate', 'btn.stop': 'Stop', 'btn.close': 'Close',
+    'btn.start': 'Start debate', 'btn.stop': 'Stop', 'btn.close': 'Close', 'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
     'btn.interrupt': 'Interrupt both', 'btn.interruptTip': 'Stop the parent turn too (keep what the user just said), abort the background debate',
     'st.idle': 'Ready', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
     'st.polling': 'Waiting for model…', 'st.done': 'Done', 'st.failed': 'Failed', 'st.stopped': 'Stopped',
@@ -408,6 +408,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [resolved, setResolved] = useState<AutoResolved | null>(null)
   // 辩题可在此输入/修改:空草稿也能先开面板再写题;有草稿则预填并允许改。
   const [question, setQuestion] = useState(prefillQuestion)
+  const [refining, setRefining] = useState(false)
+  const [refineError, setRefineError] = useState<string | null>(null)
   const [turns, setTurns] = useState<Turn[]>([])
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -626,6 +628,24 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     const n = Math.floor(Number(roundsText))
     if (!Number.isFinite(n)) return 5
     return Math.min(20, Math.max(1, n))
+  }
+
+  // 提示词优化:只由用户点按钮触发,结果回填论题框,可继续点优化/手工改;不自动开跑。
+  const refineQuestion = async (): Promise<void> => {
+    const current = question.trim()
+    if (current === '' || refining) return
+    const sidToSend = prefillSid !== '' ? prefillSid : liveSid
+    if (sidToSend === '') { setRefineError('拿不到发起会话 id,请先在目标会话打开对话'); return }
+    setRefining(true); setRefineError(null)
+    try {
+      const r = await api<{ ok: boolean; question?: string; error?: string }>('refine-question', { question: current, sid: sidToSend })
+      if (!r.ok || !r.question) { setRefineError(r.error ?? '优化失败'); return }
+      setQuestion(r.question)
+    } catch (e) {
+      setRefineError(String(e))
+    } finally {
+      setRefining(false)
+    }
   }
 
   const start = async (): Promise<void> => {
@@ -909,11 +929,18 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           <span>{tr('auto.question')}</span>
           <textarea
             value={question}
-            onChange={(e) => setQuestion(e.target.value)}
+            onChange={(e) => { setQuestion(e.target.value); setRefineError(null) }}
             disabled={status === 'running'}
             rows={2}
             placeholder="输入要辩的问题"
           />
+          <div className={C('dshe-refine-row')}>
+            <button type="button" className={C('dshe-refine-btn')} onClick={() => { void refineQuestion() }} disabled={refining || status === 'running' || question.trim() === ''}>
+              {refining ? tr('btn.refining') : tr('btn.refine')}
+            </button>
+            <span className={C('dshe-refine-hint')}>AI 提炼后回填,可继续优化或手工修改再开始</span>
+          </div>
+          {refineError !== null && <div className={C('dshe-recfail')}>{refineError}</div>}
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('builder.label')}</span>
