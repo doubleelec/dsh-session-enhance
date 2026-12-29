@@ -45,8 +45,7 @@ function makeCtx(recommendText?: string, persist?: { flush: () => Promise<void> 
           async startActivation(spec: unknown): Promise<never> {
             if (recommendText === undefined) throw new Error('no subagents in route test')
             const text = recommendText
-            const req = (spec as { request?: { prompt?: Array<{ text?: string }> } })?.request
-            const blocks = req?.prompt ?? []
+            const blocks = (spec as { prompt?: Array<{ text?: string }> })?.prompt ?? []
             prompts.push(blocks.map((b) => String(b?.text ?? '')).join('\n'))
             return {
               result: Promise.resolve({ output: [{ type: 'text', text }], stopReason: 'completed' }),

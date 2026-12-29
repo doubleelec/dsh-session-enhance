@@ -190,13 +190,10 @@ async function askSubagentOnce(
     const run = await subagents.startActivation({
       provider: 'spawn',
       label: `se-${sessionId}-${role}`,
-      request: {
-        parent,
-        prompt: [{ type: 'text', text: prompt } as TextContentBlock],
-        signal: timeout.signal,
-        agentOptions: { provider: route.provider, model: route.model },
-      },
+      parent,
+      prompt: [{ type: 'text', text: prompt } as TextContentBlock],
       signal: timeout.signal,
+      agentOptions: { provider: route.provider, model: route.model },
       delivery: 'caller',
     })
     try {

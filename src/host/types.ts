@@ -33,13 +33,10 @@ export interface SubagentsLike {
   startActivation(spec: {
     provider: string
     label?: string
-    request: {
-      parent: ParentAgent
-      prompt: TextContentBlock[]
-      signal: AbortSignal
-      agentOptions?: { provider?: string; model?: string }
-    }
+    parent: ParentAgent
+    prompt: TextContentBlock[]
     signal: AbortSignal
+    agentOptions?: { provider?: string; model?: string }
     delivery: 'parent' | 'caller'
   }): Promise<{ result: Promise<{ output: TextContentBlock[]; stopReason: string }>; dispose(): Promise<void> }>
 }

@@ -2766,14 +2766,11 @@ export default {
               const run = await subagents.startActivation({
                 provider: 'spawn',
                 label: 'se-debug-child-tools',
-                request: {
-                  parent,
-                  prompt: [{
-                    type: 'text',
-                    text: '你是工具盘点员。只做一件事:列出你当前能调用的所有工具名,一行一个,不要解释,不要调用任何工具,不要输出别的。',
-                  } as TextContentBlock],
-                  signal: ctl.signal,
-                },
+                parent,
+                prompt: [{
+                  type: 'text',
+                  text: '你是工具盘点员。只做一件事:列出你当前能调用的所有工具名,一行一个,不要解释,不要调用任何工具,不要输出别的。',
+                } as TextContentBlock],
                 signal: ctl.signal,
                 delivery: 'caller',
               })
@@ -3011,11 +3008,8 @@ export default {
               const run = await subagents.startActivation({
                 provider: 'spawn',
                 label: 'se-task-recommend',
-                request: {
-                  parent,
-                  prompt: [{ type: 'text', text: prompt } as TextContentBlock],
-                  signal: ctl.signal,
-                },
+                parent,
+                prompt: [{ type: 'text', text: prompt } as TextContentBlock],
                 signal: ctl.signal,
                 delivery: 'caller',
               })

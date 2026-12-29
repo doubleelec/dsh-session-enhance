@@ -369,7 +369,7 @@ describe('resolveAuto', () => {
     const reply = '若必须在 159611 与 159326 中二选一做“电力行业ETF”单一持仓，应选哪个？'
     const subs = {
       startActivation: async (spec: any) => {
-        calls.push(String(spec.request.prompt[0].text))
+        calls.push(String(spec.prompt[0].text))
         return { result: Promise.resolve({ output: [{ type: 'text', text: reply }], stopReason: 'completed' }), dispose: async () => {} }
       },
     }
@@ -822,16 +822,16 @@ describe('stepwise loop', () => {
     await stepSynthesize(subs as never, parent, s, signal)
     const spec = (subs.seen[0] ?? {}) as {
       provider?: unknown; label?: unknown; delivery?: unknown
-      request?: { parent?: unknown; prompt?: unknown; signal?: unknown; agentOptions?: unknown; toolFilter?: unknown }
+      parent?: unknown; prompt?: unknown; signal?: unknown; agentOptions?: unknown
     }
     expect(spec.provider).toBe('spawn')
     expect(spec.delivery).toBe('caller')
     expect(typeof spec.label).toBe('string')
-    expect(Array.isArray(spec.request?.prompt)).toBe(true)
-    expect(spec.request?.parent).toBe(parent)
-    expect(spec.request?.signal).toBeDefined()
-    expect(spec.request?.agentOptions).toEqual({ provider: 'local-proxy', model: 'free-auto' })
-    expect('toolFilter' in (spec.request ?? {})).toBe(false)
+    expect(Array.isArray(spec.prompt)).toBe(true)
+    expect(spec.parent).toBe(parent)
+    expect(spec.signal).toBeDefined()
+    expect(spec.agentOptions).toEqual({ provider: 'local-proxy', model: 'free-auto' })
+    expect('toolFilter' in spec).toBe(false)
   })
   it('one-shot 非 completed 实报 stopReason,不吞成 aborted', async () => {
     const s = makeSession()
@@ -851,12 +851,11 @@ describe('stepwise loop', () => {
     let n = 0
     const subs = {
       startActivation: async (spec: unknown) => {
-        const full = spec as { label?: unknown; request?: { prompt?: Array<{ text?: unknown }>; agentOptions?: unknown } }
+        const full = spec as { label?: unknown; prompt?: Array<{ text?: unknown }>; agentOptions?: unknown }
         labels.push(full.label)
-        const req = full.request
-        const text = req?.prompt?.[0]?.text
+        const text = full.prompt?.[0]?.text
         if (typeof text === 'string') prompts.push(text)
-        routes.push(req?.agentOptions)
+        routes.push(full.agentOptions)
         // 链路测试不碰防呆:双方回显不同(虽然三角色默认都是 free-auto)。
         const echo = n++ === 0 ? 'MODEL:local-proxy/a' : 'MODEL:local-proxy/b'
         return {
