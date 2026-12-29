@@ -856,7 +856,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     const ended = status === 'done' || status === 'failed' || status === 'stopped'
     const miniLabel = status === 'running' ? tr('minimized.running') : ended ? tr('minimized.done') : tr(`st.${status}`)
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
-    const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
+    // 气泡悬停只说状态,不再堆"界面/后台/磁盘"版本三件套(版本对账留在标题栏徽标)。
+    const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null].filter(Boolean).join(' · ')
     // 视口缩小/缩放后旧的 localStorage 坐标可能落在屏幕外,渲染时钳回可视区(气泡不再"找不到")。
     const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
     const vh = typeof window === 'undefined' ? 800 : window.innerHeight

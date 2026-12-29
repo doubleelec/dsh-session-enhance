@@ -108,6 +108,12 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).not.toContain('? { left: miniPos.x, top: miniPos.y')
   })
 
+  it('keeps the bubble tooltip to status only, without version breakdown', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(jsx).toContain('const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null].filter(Boolean).join')
+    expect(jsx).not.toContain('[miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip]')
+  })
+
   it('offers a single Stop button in running state and keeps records until manual close', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
