@@ -1,5 +1,7 @@
 # dsh-session-enhance
 
+Workspace-wide rules: [../AGENTS.md](../AGENTS.md) (applies to sibling DSH plugin repos in this workspace).
+
 开放辩论 Map：面向开放性论证题，用建构 / 挑战 / 制图三角色产出一套成果地图，而非单一结论。
 
 ## Commit messages
@@ -10,11 +12,12 @@ Examples: `fix(session): preserve earlier context` or `docs: clarify install ste
 
 ## Git remotes
 
-Two remotes: `github` (git@github.com:doubleelec/dsh-session-enhance.git, public) and `wechat` (git@git.weixin.qq.com:doubleelec/dsh-session-enhance.git, domestic mirror). Push order when pushing: `git push wechat main` first (domestic service is faster, so push problems surface first), then `git push github main`.
+Two remotes: `github` (git@github.com:doubleelec/dsh-session-enhance.git, public) and `wechat` (git@git.weixin.qq.com:doubleelec/dsh-session-enhance.git, domestic mirror). Push order when pushing: `git push wechat main` first, then `git push github main`.
 
-## Applying to the live DSH (3080)
+## Repo-specific notes
 
-Test on the dev profile (3090) first, then ship via `scripts/setup.ps1` — its preflight gate is mandatory and fail-closed: every declared `@deepseek-ai/*` range must be satisfied by the installed runtime and the web profile root must hold no hoisted `@deepseek-ai/*` copy at a differing version, otherwise it refuses to install (a mismatched hoisted copy shadows the runtime and DSH refuses startup; see global AGENTS.md §9). `-PreflightOnly` runs just the gate. A dev-profile copy that differs from the repo means 3090 tested stale code — re-copy `lib/` before trusting it.
+- 3080: verify on a dedicated 309x test profile first, then ship via `scripts/setup.ps1` (preflight gate mandatory/fail-closed). `-PreflightOnly` runs only the gate.
+- If host/runtime behavior changed and 3080 needs restart, notify the user for manual `dsh web` restart.
 
 ## Python / pytest
 
