@@ -2538,22 +2538,19 @@ export default {
           const route = typeof routeRaw?.provider === 'string' && typeof routeRaw?.model === 'string'
             ? { provider: routeRaw.provider, model: routeRaw.model }
             : DEFAULT_CONFIG.synthesizer
+          // startActivation 要求 parent 是 agents 表里的精确活体(agents.get(parent.id) === parent),
+          // 且 parent.id 必须可用。优先复用 sid 指向的活体;不满足就自建一个专供只读提炼,用完即 dispose。
+          // 绝不借用别的会话的 agent:它们的 id 可能是 session-only 视图,会在 startActivation 里炸
+          // "Cannot read properties of undefined (reading 'id')"。
           let parent: ParentAgent | undefined
           if (sid !== '') {
-            try { parent = (agents?.get(sid) ?? undefined) as ParentAgent | undefined } catch { /* 取不到走活体列表 */ }
-          }
-          if (!parent?.session && agents) {
-            // sid 对不上(例如从别的会话打开面板)时,允许借用任一活体会话提供的模型上下文做纯文本提炼;
-            // 提炼器只读 question + 会话历史,不写任何会话,不会串会话污染。
             try {
-              const live = (agents as AgentsLike).list() ?? []
-              parent = live.find((a) => typeof (a as ParentAgent)?.session?.id === 'string') as ParentAgent | undefined
-            } catch { /* 列表不可用则自建 */ }
+              const got = (agents?.get(sid) ?? undefined) as ParentAgent | undefined
+              if (got?.session && typeof (got as { id?: unknown }).id === 'string' && agents?.get(got.id as string) === got) parent = got
+            } catch { /* 取不到走自建 */ }
           }
           let refineOwned: { dispose(): Promise<void> } | null = null
-          if (!parent?.session && agents) {
-            // 连活体会话都没有(比如直接从 3090 面板起、未先打开任何 web 会话):
-            // 自建满血 parent 只用来跑一次只读的提示词提炼,用完即 dispose。
+          if (!parent && agents) {
             try {
               const full = await createFullParent(ctx, agents, `se-refine-parent-${Date.now().toString(36)}`, route, AbortSignal.timeout(25_000))
               refineOwned = { dispose: full.dispose }
@@ -2564,15 +2561,6 @@ export default {
             }
           }
           if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:agents 服务不可用,无法优化提示词' })
-          // 提炼链路(askSubagent.startActivation)要求 parent 在 agents 表里;自建 parent 已注册,
-          // 但若借用的活体不在表里,仍会炸——此处核对一次,必要时同样自建。
-          if (!refineOwned && agents && !(parent as { id?: unknown }).id) {
-            try {
-              const full = await createFullParent(ctx, agents, `se-refine-parent-${Date.now().toString(36)}`, route, AbortSignal.timeout(25_000))
-              refineOwned = { dispose: full.dispose }
-              parent = full.agent
-            } catch { /* 保留原 parent,由下方报错透出 */ }
-          }
           const baseAuto = resolveAuto(readParentEvents(parent), question)
           const ctl = new AbortController()
           let timedOut = false
