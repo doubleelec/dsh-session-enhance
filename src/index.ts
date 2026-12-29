@@ -978,6 +978,8 @@ function lastUserText(events: { type: string; data?: unknown }[]): string {
     // 里程碑主节点 source.kind='user'(v0.15),UI 要它展开,这里按 id 前缀排除,
     // 与 isMirrorNoise 文本前缀双保险,绝不把开题/轮次小结当新辩题。
     const data = ev.data as { id?: unknown } | undefined
+    // hold 拉起语(id 带 se-hold- 前缀)是系统注入的占位指令,绝不能当辩题。
+    if (typeof data?.id === 'string' && data.id.startsWith('se-hold-')) continue
     if (isMainNodeId(data?.id)) continue
     let t = looseText(ev.data).trim()
     // system-reminder 是宿主注入的时间/环境提示,不是用户问题;剥掉后再判断。
@@ -1450,6 +1452,7 @@ export async function runHostDebate(
     session.updatedAt = Date.now()
   }
   let owned: { dispose(): Promise<void> } | null = null
+  let synthParentDispose: (() => Promise<void>) | null = null
   let pair: ResidentPair | null = null
   let single: SingleThread | null = null
   // 必须在 try 外声明:catch/finally 收尾(中止/失败镜像 + 占位 turn 收尾)也要用它,
@@ -1531,6 +1534,10 @@ export async function runHostDebate(
     const autoEvents = historyEvents.length > 0 ? historyEvents : parentEvents
     session.config.auto = resolveAuto(autoEvents, hint)
     const auto = session.config.auto
+    // 防递归:占位拉起语/hold 指令混入输入时绝不能起新局(否则会把指令当辩题死循环)。
+    if (auto.question !== '' && (/debate_hold_foreground|已后台启动|请循环执行/.test(auto.question) || /^开放辩论/.test(auto.question.trim()))) {
+      throw new Error('hold-prompt-as-question:输入内容看起来是上一轮的占位/hold 指令,不是新辩题——请直接写下要辩论的问题,或在 3080/3090 重新打开会话再试')
+    }
     if (auto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
     // 秒级直播:建单→自动判断完成即有进度,不用等第一个模型输出。
     setProgress(session, `已启动:「${auto.question}」(建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model},共 ${session.config.maxRounds} 轮)。建构者开写中…`)
@@ -1780,7 +1787,15 @@ export async function runHostDebate(
     // 交锋实录仍在——用判定数据拼 fallback 摘要,整局按 done-with-fallback 收,
     // 不再整局 failed 让用户白等。error 如实记制图失败原因,面板/报告可查。
     try {
-      await stepSynthesize(subagents, parent, session, signal, {
+      let synthParent = parent
+      try {
+        if (agents && (!synthParent || !synthParent.id || agents.get(synthParent.id as string) !== synthParent)) {
+          const full = await createFullParent(ctx, agents, `se-parent-${session.id}-synth`, session.config.synthesizer, signal, session.config.targetCwd)
+          synthParent = full.agent
+          synthParentDispose = full.dispose
+        }
+      } catch { /* 建不出就沿用原 parent */ }
+      await stepSynthesize(subagents, synthParent ?? parent, session, signal, {
         onStart: () => live.onStart('制图员写地图中…'),
         onSide: (_role, text) => {
           setProgress(session, '成果地图已出')
@@ -1862,6 +1877,9 @@ export async function runHostDebate(
     }
     if (owned) {
       try { await owned.dispose() } catch { /* 自建 parent 回收失败不影响结果 */ }
+    }
+    if (synthParentDispose) {
+      try { await synthParentDispose() } catch { /* 制图 parent 回收失败不影响结果 */ }
     }
   }
 }
