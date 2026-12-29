@@ -33,6 +33,7 @@ import {
   clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth,
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
   loadMiniPos, saveMiniPos, clampMiniPos,
+  shouldMinimizeOnDismiss,
 } from './dialogLayout'
 
 const C = (k: string): string => styles[k] ?? k
@@ -73,7 +74,9 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': '前台占位 turn 已起(发起会话进入运行态)', 'hold.off': '前台占位未拉起(进度走面板+直播)',
     'hold.miniOn': '占位中', 'hold.miniOff': '未占位',
     'interrupt.mark': '⛔ 此处被打断(后续实录是停机前已写完的,之后无新增)',
-    'btn.start': '开始辩论', 'btn.stop': '停止', 'btn.close': '关闭', 'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
+    'btn.start': '开始辩论', 'btn.stop': '停止', 'btn.close': '关闭',
+    'btn.closeKeep': '关闭面板(后台辩论继续)', 'btn.minimizeKeep': '收起(后台辩论继续)',
+    'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
     'btn.interrupt': '一键双停', 'btn.interruptTip': '连发起会话的 turn 一起停(用户刚说的话留着),后台辩论同步中止',
     'st.idle': '就绪', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
     'st.polling': '等待模型执行…', 'st.done': '已完成', 'st.failed': '失败', 'st.stopped': '已停止',
@@ -134,7 +137,9 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.on': 'foreground placeholder turn raised (parent session running)', 'hold.off': 'no foreground placeholder (progress via panel+live mirror)',
     'hold.miniOn': 'holding', 'hold.miniOff': 'no hold',
     'interrupt.mark': '⛔ interrupted here (entries below were finished before stop, nothing after)',
-    'btn.start': 'Start debate', 'btn.stop': 'Stop', 'btn.close': 'Close', 'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
+    'btn.start': 'Start debate', 'btn.stop': 'Stop', 'btn.close': 'Close',
+    'btn.closeKeep': 'Close panel (debate keeps running)', 'btn.minimizeKeep': 'Minimize (debate keeps running)',
+    'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
     'btn.interrupt': 'Interrupt both', 'btn.interruptTip': 'Stop the parent turn too (keep what the user just said), abort the background debate',
     'st.idle': 'Ready', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
     'st.polling': 'Waiting for model…', 'st.done': 'Done', 'st.failed': 'Failed', 'st.stopped': 'Stopped',
@@ -405,6 +410,25 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // targetCwd 面板不再露:面板开局自动继承会话 cwd;HTTP 建单默认进程目录。
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [status, setStatus] = useState('idle')
+  // Esc 监听只挂一次,用 ref 读最新状态/关闭回调,避免闭包锁死初始 'idle'。
+  const statusRef = useRef(status)
+  statusRef.current = status
+  const onCloseRef = useRef(props.onClose)
+  onCloseRef.current = props.onClose
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      let handled = false
+      setFullscreen((v) => { if (v) { handled = true; return false } return v })
+      if (handled) return
+      setMinimized((v) => { if (v) { handled = true; return false } return v })
+      if (handled) return
+      if (shouldMinimizeOnDismiss(statusRef.current)) setMinimized(true)
+      else onCloseRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   const [resolved, setResolved] = useState<AutoResolved | null>(null)
   // 辩题可在此输入/修改:空草稿也能先开面板再写题;有草稿则预填并允许改。
   const [question, setQuestion] = useState(prefillQuestion)
@@ -463,20 +487,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     }
     setFullscreen((v) => !v)
   }
-  // Esc:全屏时先退全屏,再按才关;最小化时先恢复。
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      let handled = false
-      setFullscreen((v) => { if (v) { handled = true; return false } return v })
-      if (handled) return
-      setMinimized((v) => { if (v) { handled = true; return false } return v })
-      if (!handled) setMinimized(true)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
   // 全屏时跟随窗口/布局重测矩形。
   useEffect(() => {
     if (!fullscreen) return
@@ -687,7 +697,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       prefillQuestion = ''
       prefillSid = ''
       // 建单成功即最小化:辩论是后台长任务,面板缩成右下角胶囊(带 running 绿点),
-      // 进度走对话区 mirror + 胶囊点回。用户点 ✕ 是关面板,点 — 是最小化,开始即后者。
+      // 进度走对话区 mirror + 胶囊点回。running 态点 ✕ / Esc 只收起(不中断后台),
+      // 就绪 / 结束态点 ✕ 或胶囊 ✕ 才真关闭面板。
       setMinimized(true)
       // 建单的 id 自己知道,直接跟局看实况(轮询 transcript 即时追加,自动滚到底)。
       setFollowId(r.id)
@@ -827,6 +838,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 占位态(ADR-0027)也露半句:真跑验证第 2 步不用展开面板就能看"已起/未拉起"。
   if (minimized) {
     const ended = status === 'done' || status === 'failed' || status === 'stopped'
+    const active = shouldMinimizeOnDismiss(status)
     const miniLabel = status === 'running' ? tr('minimized.running') : ended ? tr('minimized.done') : tr(`st.${status}`)
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
     const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
@@ -876,15 +888,13 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           <span className={C(status === 'running' ? 'dot-live' : 'dot-done')} />
           <span>⚔ {miniLabel}</span>
         </button>
-        {ended && (
-          <button
-            type="button"
-            className={C('dshe-mini-close')}
-            onClick={(e) => { e.stopPropagation(); props.onClose() }}
-            aria-label={tr('btn.close')}
-            title={tr('btn.close')}
-          >✕</button>
-        )}
+        <button
+          type="button"
+          className={C('dshe-mini-close')}
+          onClick={(e) => { e.stopPropagation(); props.onClose() }}
+          aria-label={active ? tr('btn.closeKeep') : tr('btn.close')}
+          title={active ? tr('btn.closeKeep') : tr('btn.close')}
+        >✕</button>
       </div>
     )
   }
@@ -906,7 +916,12 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <span className={C('spacer')} />
         <button className={C('dshe-hbtn')} onClick={toggleFullscreen} title={fullscreen ? tr('btn.unfullscreen') : tr('btn.fullscreen')} aria-label={fullscreen ? tr('btn.unfullscreen') : tr('btn.fullscreen')}>{fullscreen ? '⤢' : '⛶'}</button>
         <button className={C('dshe-hbtn')} onClick={() => setMinimized(true)} title={tr('btn.minimize')} aria-label={tr('btn.minimize')}>—</button>
-        <button className={C('dshe-close')} onClick={() => setMinimized(true)} aria-label={tr('btn.minimize')} title={tr('btn.minimize')}>✕</button>
+        <button
+          className={C('dshe-close')}
+          onClick={() => { if (shouldMinimizeOnDismiss(status)) setMinimized(true); else props.onClose() }}
+          aria-label={shouldMinimizeOnDismiss(status) ? tr('btn.minimizeKeep') : tr('btn.close')}
+          title={shouldMinimizeOnDismiss(status) ? tr('btn.minimizeKeep') : tr('btn.close')}
+        >✕</button>
       </div>
       <div className={C('dshe-body')}>
         {/* 版本告警(v0.4):后台不是最新代码时明确说清楚,别让徽标骗人。 */}

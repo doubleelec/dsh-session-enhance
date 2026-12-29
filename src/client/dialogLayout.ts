@@ -144,3 +144,12 @@ export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: num
   const y = Math.min(Math.max(0, pos.y), Math.max(0, vh - h))
   return { x, y }
 }
+
+/**
+ * ✕ / Esc 该"收起"还是"真关闭":只有辩论真在跑时才收起(保留胶囊继续看进度);
+ * 就绪 / 已完成 / 失败 / 已停止一律真关闭。否则就绪态点 ✕ 只是变成无关闭按钮的
+ * "⚔ 就绪"胶囊,面板再也关不掉(实测 bug)。
+ */
+export function shouldMinimizeOnDismiss(status: string): boolean {
+  return status === 'running' || status === 'polling'
+}

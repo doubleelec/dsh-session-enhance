@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
+import { clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, shouldMinimizeOnDismiss } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -71,5 +71,26 @@ describe('clampStoredHeight/clampStoredWidth', () => {
   it('keeps an in-range stored value intact', () => {
     expect(clampStoredHeight(500, 48, 800)).toBe(500)
     expect(clampStoredWidth(400, 1280)).toBe(400)
+  })
+})
+
+describe('shouldMinimizeOnDismiss', () => {
+  it('minimizes only while a debate is actually running or starting', () => {
+    expect(shouldMinimizeOnDismiss('running')).toBe(true)
+    expect(shouldMinimizeOnDismiss('polling')).toBe(true)
+    for (const s of ['idle', 'done', 'failed', 'stopped']) {
+      expect(shouldMinimizeOnDismiss(s)).toBe(false)
+    }
+  })
+
+  it('keeps a close control on the minimized bubble in every status', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const mini = jsx.slice(jsx.indexOf('if (minimized)'), jsx.indexOf('const overlayStyle'))
+    expect(mini).toContain("className={C('dshe-mini-close')}")
+    expect(mini).toContain('props.onClose()')
+    expect(mini).not.toContain('{ended && (')
+    const header = jsx.slice(jsx.indexOf("className={C('dshe-header')}"), jsx.indexOf("className={C('dshe-body')}"))
+    expect(header).toContain('shouldMinimizeOnDismiss(status)')
+    expect(header).toContain('props.onClose()')
   })
 })
