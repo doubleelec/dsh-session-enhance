@@ -1,5 +1,24 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
+
+describe('refine row layout', () => {
+  it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
+    // 优化行位于论题 .dshe-field 内,不在 .dshe-btnrow 内;若 flex/gap 挂在
+    // .dshe-btnrow .dshe-refine-row 上就完全不生效,按钮与说明文字会贴在一起。
+    const css = readFileSync(new URL('../../src/client/panel.module.css', import.meta.url), 'utf8')
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const rowIndex = jsx.indexOf('C(\'dshe-refine-row\')')
+    expect(rowIndex).toBeGreaterThan(0)
+    expect(jsx.slice(0, rowIndex).lastIndexOf('C(\'dshe-field\')')).toBeGreaterThan(jsx.slice(0, rowIndex).lastIndexOf('C(\'dshe-btnrow\')'))
+    expect(css).not.toContain('.dshe-btnrow .dshe-refine-row')
+    const rule = css.match(/\.dshe-refine-row\s*\{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    expect(rule).toContain('display: flex')
+    expect(rule).toContain('flex-wrap: wrap')
+    expect(rule).toContain('gap:')
+  })
+})
 
 describe('clampDialogHeight', () => {
   it('rounds and clamps the manual height into range', () => {

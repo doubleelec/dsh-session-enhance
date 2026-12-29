@@ -281,14 +281,19 @@
   width: 100%;
 }
 
-.dshe-btnrow .dshe-refine-row {
+/* 提示词优化行在论题输入框内(.dshe-field),不属于 .dshe-btnrow;必须独立成行规则,
+   否则按钮与说明文字贴在一起(实测拥挤),窄面板下也无法自然换行。 */
+.dshe-refine-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-top: 6px;
+  gap: 6px 12px;
+  margin-top: 4px;
 }
 
 .dshe-refine-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
   padding: 4px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35));
@@ -305,7 +310,10 @@
 }
 
 .dshe-refine-hint {
+  flex: 1 1 180px;
+  min-width: 0;
   font-size: 11px;
+  line-height: 1.5;
   color: var(--dsw-alias-label-secondary, #9a9a9a);
 }
 
