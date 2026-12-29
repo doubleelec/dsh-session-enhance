@@ -479,6 +479,18 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const miniDragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number; moved: boolean } | null>(null)
   const miniMovedRef = useRef(false)
   useEffect(() => { saveMiniPos(miniPos) }, [miniPos])
+  // 窗口缩小后把持久化的胶囊坐标钳回可视区(并回写 localStorage),避免下次打开仍在屏外。
+  useEffect(() => {
+    const onResize = (): void => {
+      setMiniPos((p) => {
+        const c = clampMiniPos(p, window.innerWidth, window.innerHeight, 260, 44)
+        if (c === null || (p !== null && c.x === p.x && c.y === p.y)) return p
+        return c
+      })
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const timer = useRef<number | null>(null)
   const toggleFullscreen = (): void => {
     if (!fullscreen) {
@@ -845,10 +857,14 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     const miniLabel = status === 'running' ? tr('minimized.running') : ended ? tr('minimized.done') : tr(`st.${status}`)
     const miniHoldKey = status === 'running' && placeholderRaised !== undefined ? (placeholderRaised ? 'hold.miniOn' : 'hold.miniOff') : null
     const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null, versionTip].filter(Boolean).join(' · ')
+    // 视口缩小/缩放后旧的 localStorage 坐标可能落在屏幕外,渲染时钳回可视区(气泡不再"找不到")。
+    const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
+    const vh = typeof window === 'undefined' ? 800 : window.innerHeight
+    const visibleMiniPos = clampMiniPos(miniPos, vw, vh, 260, 44)
     const onMiniPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
       const rect = e.currentTarget.getBoundingClientRect()
-      const left = miniPos ? miniPos.x : rect.left
-      const top = miniPos ? miniPos.y : rect.top
+      const left = visibleMiniPos ? visibleMiniPos.x : rect.left
+      const top = visibleMiniPos ? visibleMiniPos.y : rect.top
       miniMovedRef.current = false
       miniDragRef.current = { startX: e.clientX, startY: e.clientY, startLeft: left, startTop: top, moved: false }
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
@@ -875,8 +891,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       // position persisted by effect below
       try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
     }
-    const miniStyle: React.CSSProperties = miniPos
-      ? { left: miniPos.x, top: miniPos.y, right: 'auto', bottom: 'auto' }
+    const miniStyle: React.CSSProperties = visibleMiniPos
+      ? { left: visibleMiniPos.x, top: visibleMiniPos.y, right: 'auto', bottom: 'auto' }
       : {}
     return (
       <div className={C('dshe-mini')} style={miniStyle} title={miniTitle} aria-label={tr('btn.restore')}>

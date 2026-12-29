@@ -824,7 +824,7 @@
   box-shadow: var(--dsw-alias-shadow-lv3, 0 12px 40px rgba(0, 0, 0, 0.18));
   font-size: 13px;
   z-index: 60;
-  max-width: 40vw;
+  max-width: min(40vw, 260px);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

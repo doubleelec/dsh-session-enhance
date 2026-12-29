@@ -101,6 +101,13 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
   })
 
+  it('clamps the minimized bubble into the viewport on render and on resize', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(jsx).toContain('const visibleMiniPos = clampMiniPos(miniPos, vw, vh, 260, 44)')
+    expect(jsx).toContain('window.addEventListener(\'resize\', onResize)')
+    expect(jsx).not.toContain('? { left: miniPos.x, top: miniPos.y')
+  })
+
   it('offers a single Stop button in running state and keeps records until manual close', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
