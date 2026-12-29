@@ -440,13 +440,20 @@ export function buildQuestionRefinePrompt(input: {
     '2. 若用户输入本身已是自包含的具体问题,原样输出。',
     '3. 绝对不要输出任何工具调用指令、会话 id、hold 或"后台启动"等系统控制语。',
     '4. 若历史里找不到指代对象,输出一行:UNRESOLVED',
+    '5. 不要输出 [Model: ...] 等模型自报行,不要输出 Markdown 标题或引号。',
   ].join('\n')
 }
 
-/** AI 提炼结果校验:非空、无控制语、无 UNRESOLVED、长度合理;不通过一律回落。 */
+/** AI 提炼结果校验:剥掉模型自报/包装行,拒控制语、UNRESOLVED、仍是指代;不通过一律回落。 */
 export function validateRefinedQuestion(raw: string, fallbackQuestion: string): string | null {
   if (typeof raw !== 'string') return null
-  const line = raw.trim().split('\n').map((l) => l.trim()).filter(Boolean)[0] ?? ''
+  // 有些模型会先吐 [Model: ...] 或 MODEL:... 自报行,或套 Markdown 引号;剥掉后取第一行实质内容。
+  const line = raw
+    .split('\n')
+    .map((l) => l.trim().replace(/^```.*$/, '').trim())
+    .filter((l) => l !== '' && !/^\[?Model\s*:/i.test(l) && !/^MODEL\s*:/i.test(l))
+    .map((l) => l.replace(/^["'「『`*_]+|["'」』`*_]+$/g, '').trim())
+    .filter(Boolean)[0] ?? ''
   if (line === '' || line === 'UNRESOLVED' || isHoldControlText(line)) return null
   if (Array.from(line).length > 300 || Array.from(line).length < 4) return null
   // 提炼结果不应仍是同一句指代。

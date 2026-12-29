@@ -358,6 +358,12 @@ describe('resolveAuto', () => {
       expect(validateRefinedQuestion(bad, fb)).toBeNull()
     }
     expect(buildQuestionRefinePrompt({ candidate: '请再次就这个问题辩论吧', context: fb, fallbackQuestion: fb })).toContain('UNRESOLVED')
+    // 模型自报行/Markdown 包装剥离后取实质问题
+    expect(validateRefinedQuestion('[Model: opencode-iceman]', fb)).toBeNull()
+    expect(validateRefinedQuestion('[Model: opencode-iceman]\n若必须在 159611 与 159326 中二选一，应选哪个？', fb))
+      .toBe('若必须在 159611 与 159326 中二选一，应选哪个？')
+    expect(validateRefinedQuestion('"若必须在 159611 与 159326 中二选一，应选哪个？"', fb))
+      .toBe('若必须在 159611 与 159326 中二选一，应选哪个？')
   })
   it('refineQuestionWithAi:指代触发 AI 改写;自包含问题与控制语零调用;模型失败回落', async () => {
     const events = [
