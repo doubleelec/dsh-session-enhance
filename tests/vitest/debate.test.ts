@@ -45,6 +45,9 @@ import {
   gapAge,
   missingSections,
   isMirrorNoise,
+  isContinuationHint,
+  evaluateStopGates,
+  changeSimilarity,
   type DebateRound,
   type TranscriptEntry,
   parseRoundControl,
@@ -318,6 +321,19 @@ describe('resolveAuto', () => {
     // hint 本身就是完整新问题 → 照常用,不误杀。
     const real = resolveAuto(events, '主库延迟高怎么办')
     expect(real?.question).toBe('主库延迟高怎么办')
+  })
+  it('请再次就这个问题辩论吧:承接语识别为无实质问题并回落到上一具体问题', () => {
+    for (const h of ['请再次就这个问题辩论吧。', '再就这个问题辩一轮', '请就这个问题再辩论一次', '就这个问题重新辩论']) {
+      expect(isContinuationHint(h)).toBe(true)
+      const auto = resolveAuto([
+        { type: 'user/message', data: { content: '这两个 ETF 哪个更适合做电力基建？' } },
+        { type: 'user/message', data: { content: h } },
+      ], h)
+      expect(auto.question).toBe('这两个 ETF 哪个更适合做电力基建？')
+      expect(auto.questionType).toBe('selection')
+      // 背景包不再混入无信息承接语。
+      expect(auto.context).toBe('这两个 ETF 哪个更适合做电力基建？')
+    }
   })
   it('承接语+system-reminder+闲聊后回落到真实用户问题', () => {
     const events = [
@@ -631,6 +647,30 @@ describe('stop protocol', () => {
     expect(detectNewInfo('上 K8s 稳妥', '上 K8s 稳妥')).toBe(false)
     expect(detectNewInfo('上 K8s 稳妥', '上 K8s 稳妥,新增缺口:缺压测数据')).toBe(true)
     expect(detectNewInfo('', '首轮')).toBe(true)
+  })
+  it('detectNewInfo:显式无新增声明与套话压过信号词,防止空转', () => {
+    expect(detectNewInfo('上轮', '没有新增缺口,也没有让步,但新增压力数据')).toBe(false)
+    expect(detectNewInfo('上轮', '无新增缺口')).toBe(false)
+    expect(detectNewInfo('本轮变化:无', '本轮变化:无新增挑战')).toBe(false)
+    expect(detectNewInfo('复述立场', '复述立场，仍无新增缺口')).toBe(false)
+    expect(detectNewInfo('甲', '新增缺口:缺压测数据')).toBe(true)
+  })
+  it('changeSimilarity:重合度高判复述,新增内容拉低相似度', () => {
+    const a = '默认选159611；明确押电网设备且能承受大回撤时才选159326；买前先确认目的和最大跌幅。'
+    const b = '默认选159611；明确押电网设备且能承受大回撤时才选159326；买前先确认目的和最大跌幅。'
+    expect(changeSimilarity(a, b)).toBe(1)
+    expect(changeSimilarity(a, a + '补充：核对两只费率')).toBeLessThan(1)
+  })
+  it('收敛门:双 agree + 答案一致 + 无高优先未决即收敛,不再卡 hasNewInfo 措辞', () => {
+    const b1 = 'agree=true\nanswer=选A\n## 本轮变化\n无新增缺口'
+    const c1 = 'agree=true\nanswer=选A\n## 本轮变化\n无新增挑战'
+    const r1 = toDebateRound(1, b1, c1, '')
+    const gates = evaluateStopGates([r1, toDebateRound(2, b1, c1, b1)], 5)
+    expect(gates.agreed).toBe(true)
+    expect(gates.answersAligned).toBe(true)
+    expect(gates.highPriorityPendingCleared).toBe(true)
+    expect(gates.unmet).toEqual([])
+    expect(evaluateStopDecision([r1, toDebateRound(2, b1, c1, b1)], 5)).toBe('convergence')
   })
   it('共识需双 agree + 归一化一致', () => {
     expect(isConverged(true, true, '选 A 方案。', '选A方案')).toBe(true)

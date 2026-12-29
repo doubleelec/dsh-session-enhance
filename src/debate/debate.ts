@@ -388,13 +388,26 @@ export function answerSpecOf(questionType: QuestionType): string {
 export function isContinuationHint(hint: string): boolean {
   const t = hint.trim()
   if (t === '') return false
-  const rest = t
-    .replace(/^(就|请|那请|那么|那|请针对|针对|关于|对于|围绕|围绕着)+/u, '')
-    .replace(/(以上|上述|前面|之前|刚才|刚刚|先前)(的|这个问题|这些问题|那个问题|讨论|内容|话题)?/gu, '')
-    .replace(/(问题|话题|讨论|内容)/gu, '')
+  // 带明确问号的短句(如"上 K8s?")是真问题;但"就这个问题再辩一次?"仍是承接语,先看外壳覆盖。
+  let rest = t
+    .replace(/^(就|请|那请|那么|那|请针对|针对|关于|对于|围绕|围绕着|再次|重新|再)+/u, '')
+    .replace(/(以上|上述|前面|之前|刚才|刚刚|先前|这个|这个问题|这些问题|那个问题|该问题)(的|讨论|内容|话题)?/gu, '')
+    .replace(/(问题|话题|讨论|内容|一次|一遍|一轮|一下|吧|呢|啊)+/gu, '')
     .replace(/(继续|接着|再|重新|新开|另起|深入|展开|细化)(辩论|辩一轮|辩一下|讨论|聊聊|说说|讲讲|来一轮|一轮|一下)?/gu, '')
     .replace(/[\s，。、；;,.!！?？:：…—\-–]+/gu, '')
     .trim()
+  // 多轮外壳交替出现(如"请再次就这个问题辩论吧"):循环剥到不动点。
+  let prev: string
+  do {
+    prev = rest
+    rest = rest
+      .replace(/^(就|请|那请|那么|那|请针对|针对|关于|对于|围绕|围绕着|再次|重新|再)+/u, '')
+      .replace(/(以上|上述|前面|之前|刚才|刚刚|先前|这个|这个问题|这些问题|那个问题|该问题)(的|讨论|内容|话题)?/gu, '')
+      .replace(/(问题|话题|讨论|内容|一次|一遍|一轮|一下|吧|呢|啊)+/gu, '')
+      .replace(/(继续|接着|再|重新|新开|另起|深入|展开|细化)(辩论|辩一轮|辩一下|讨论|聊聊|说说|讲讲|来一轮|一轮|一下)?/gu, '')
+      .replace(/[\s，。、；;,.!！?？:：…—\-–]+/gu, '')
+      .trim()
+  } while (rest !== prev)
   if (rest === '') return true
   // 去完外壳还剩很短 → 指代(如"这个继续"),不是实质问题。
   // 但带明确问号/实质判断词的短句(如"上 K8s?")是真问题,不误杀。
@@ -604,6 +617,28 @@ export function hasNewInfoSignal(text: string): boolean {
 const DECLARED_NO_CHANGE_RE =
   /((没有|无|未|不再|尚未)\s*(任何)?\s*(新增|新)\s*(的)?\s*(缺口|视角|变化|信息|观点|让步|补充|挑战|发现))|((没有|无|未)\s*(让步|收回|补充))/
 
+/** 高频套话:即使句子里有"缺口/补充"字样,本身不携带任何具体新增信息。 */
+const BOILERPLATE_CHANGE_RE =
+  /^(?:无|没有|无新增|没有新增|无新增缺口|没有新增缺口|无新增观点|没有新增观点|无新增挑战|无新增让步|无新视角|没有新视角|暂无|无变化|立场不变|无实质变化|维持原判|同上|不变)[。.!！,，、;；:：\s]*$/u
+
+/** 中文语义词片段(2~4 字窗口):用于无模型成本地比对两轮变化段是否只是换措辞。 */
+function changeShingles(text: string, size = 2): Set<string> {
+  const norm = normalizeAnswer(text)
+  const out = new Set<string>()
+  for (let i = 0; i <= norm.length - size; i++) out.add(norm.slice(i, i + size))
+  return out
+}
+
+/** 相似度(Jaccard):两轮变化段高度重合即视为复述,不值得再开一轮。 */
+export function changeSimilarity(prev: string, curr: string): number {
+  const a = changeShingles(prev)
+  const b = changeShingles(curr)
+  if (a.size === 0 && b.size === 0) return 1
+  let hit = 0
+  for (const x of a) if (b.has(x)) hit++
+  return hit / (a.size + b.size - hit)
+}
+
 /** 饱和启发式(host 侧零模型成本):本轮相对上一轮是否有新增信息。 */
 export function detectNewInfo(prev: string, curr: string): boolean {
   const norm = (t: string): string => normalizeAnswer(t).slice(0, 4000)
@@ -611,9 +646,12 @@ export function detectNewInfo(prev: string, curr: string): boolean {
   const b = norm(curr)
   if (a === '' || b === '') return true
   if (a === b) return false
+  const currClean = curr.trim()
+  if (BOILERPLATE_CHANGE_RE.test(currClean)) return false
+  // 显式声明"本轮没有新增/没有让步"→ 直接认定无新增;即使句中同时出现"新增缺口"这类词,
+  // 模型是在说"没有",不该因为信号词命中而误判成有新增(旧口径否定关放在 positive 之后,形同虚设)。
+  if (DECLARED_NO_CHANGE_RE.test(currClean)) return false
   const positive = hasNewInfoSignal(curr)
-  // 显式声明"本轮没有新增/没有让步"→ 直接认定无新增(否定关,先于相似度兜底)。
-  if (!positive && DECLARED_NO_CHANGE_RE.test(curr)) return false
   // 非否定的新增信号即算有新增(否定关见 hasNewInfoSignal)。
   if (positive) return true
   // 文本相似度兜底:归一化后一方包含另一方且长度差 < 10% 视为车轱辘话。
@@ -1230,6 +1268,15 @@ export interface StopGateReport {
   unmet: string[]
 }
 
+/**
+ * 真收敛门(S29/S30 + 2026-12 复盘校正):
+ * 双方 agree + 答案归一化一致 + 至少 2 轮 + 高优先未决已清 + 审计通过。
+ * 旧口径还硬卡 `hasNewInfo === false`("本轮零新增"),但线上 R2~R5 两方已一字不差接受同一答案,
+ * 只在「本轮变化」里复述立场或顺带提"缺口/补充" —— 判据永远 false、烧满上限,
+ * 把"真收敛"误报成"框架一致",结论还被标成"压线共识"。
+ * 因此 noMaterialChange 降为观测信号(仍如实回报、报告可见),不再拦收敛;
+ * 真没谈透的场景由「高优先未决」与「审计门」拦住,不由措辞灵敏度拦。
+ */
 export function evaluateStopGates(rounds: DebateRound[], maxRounds: number): StopGateReport {
   const last = rounds[rounds.length - 1]
   const agreed = last ? roundConverged(last) : false
@@ -1242,7 +1289,6 @@ export function evaluateStopGates(rounds: DebateRound[], maxRounds: number): Sto
   if (!agreed) unmet.push('agree')
   if (!answersAligned) unmet.push('answers_aligned')
   if (!highPriorityPendingCleared) unmet.push('high_priority_pending_cleared')
-  if (!noMaterialChange) unmet.push('no_material_change_round')
   if (last?.metrics?.blockedByAudit) unmet.push(...(last.metrics.reasons.length > 0 ? last.metrics.reasons : ['audit_blocked']))
   void maxRounds
   return { minRoundsMet, agreed, answersAligned, highPriorityPendingCleared, noMaterialChange, unmet }
@@ -1382,6 +1428,10 @@ export function extractSessionContext(events: SessionEventLike[], maxChars = CON
     const t = messageText(data?.message ?? data?.content ?? data).trim()
     // 只排除明确的控制指令/面板镜像与无信息确认,不要因正文提及内部工具名而丢整条历史。
     if (t === '' || isDebateContextNoise(t)) continue
+    // 指代型承接语(如"请再次就这个问题辩论吧")不含任何问题实体,留着只会稀释背景、
+    // 让辩手误把指令当讨论对象;真问题(即使短,如"上 K8s?")保留。
+    const stripped = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim()
+    if (stripped !== '' && isContinuationHint(stripped)) continue
     texts.unshift(t)
   }
   const joined = texts.join('\n\n---\n\n')
