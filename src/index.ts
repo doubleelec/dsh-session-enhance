@@ -2529,8 +2529,19 @@ export default {
           const subagents = get('subagents') as SubagentsLike | undefined
           const agents = get('agents') as AgentsLike | undefined
           if (!subagents) return writeJson(res, { ok: false, error: 'subagents service unavailable' })
-          const parent = sid !== '' ? (agents?.get(sid) ?? undefined) as ParentAgent | undefined : undefined
-          if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:请先在目标会话打开对话再优化提示词' })
+          let parent: ParentAgent | undefined
+          if (sid !== '') {
+            try { parent = (agents?.get(sid) ?? undefined) as ParentAgent | undefined } catch { /* 取不到走活体列表 */ }
+          }
+          if (!parent?.session && agents) {
+            // sid 对不上(例如从别的会话打开面板)时,允许借用任一活体会话提供的模型上下文做纯文本提炼;
+            // 提炼器只读 question + 会话历史,不写任何会话,不会串会话污染。
+            try {
+              const live = (agents as AgentsLike).list() ?? []
+              parent = live.find((a) => typeof (a as ParentAgent)?.session?.id === 'string') as ParentAgent | undefined
+            } catch { /* 列表不可用则报错 */ }
+          }
+          if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:请先打开一个目标会话再优化提示词' })
           const routeRaw = body.route as { provider?: unknown; model?: unknown } | undefined
           const route = typeof routeRaw?.provider === 'string' && typeof routeRaw?.model === 'string'
             ? { provider: routeRaw.provider, model: routeRaw.model }

@@ -284,8 +284,8 @@
 .dshe-btnrow .dshe-refine-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 14px;
+  margin-top: 6px;
 }
 
 .dshe-refine-btn {
