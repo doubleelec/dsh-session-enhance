@@ -974,6 +974,54 @@ export function resolveAuto(events: { type: string; data?: unknown }[], hint: st
 }
 
 /**
+ * 按真实会话 id 从宿主读事件流(与 readParentEvents 同形)。
+ * 三级回退:
+ *  1) 活体 ctx.sessions.get(sid).snapshotEvents(0) — DSH 0.4 SessionStore 直接就是 store;
+ *  2) 兼容包一层 `store` 或 `{ session }` 的桩;
+ *  3) 冷归档会话:ctx.sessionPersistence.open(sid,'read').read() — 当前 Web 会话大多已归档,
+ *     ctx.sessions.list() 不含它们,只有持久化层还留着完整事件日志。
+ * 取不到/异常一律返回 []。
+ */
+export async function readSessionEventsById(ctx: unknown, sid: string): Promise<{ type: string; data?: unknown }[]> {
+  if (sid === '') return []
+  const get = (ctx as { get?: (name: string) => unknown } | undefined)?.get
+  try {
+    const ss = typeof get === 'function' ? get.call(ctx, 'sessions') : undefined
+    const storeLike = ss !== null && typeof ss === 'object' && 'store' in ss && (ss as { store?: unknown }).store
+      ? (ss as { store: unknown }).store
+      : ss
+    const rec = (storeLike as { get?: (k: string) => unknown } | undefined)?.get?.(sid) as
+      | { session?: { snapshotEvents?: (from?: number) => unknown }; snapshotEvents?: (from?: number) => unknown }
+      | undefined
+    // ctx.sessions.get(id) 直接是 Session;包装层才返回 { session }。
+    const target = typeof rec?.snapshotEvents === 'function' ? rec : rec?.session
+    const snap = target?.snapshotEvents
+    if (typeof snap === 'function') {
+      const evs = snap.call(target, 0)
+      if (Array.isArray(evs) && evs.length > 0) return evs as { type: string; data?: unknown }[]
+    }
+  } catch { /* 活体读不到,试持久化层 */ }
+  try {
+    const sp = typeof get === 'function' ? get.call(ctx, 'sessionPersistence') as {
+      open?: (id: string, access: 'read') => Promise<{
+        read?: () => Promise<{ events?: unknown }>
+        close?: () => Promise<void>
+      }>
+    } | undefined : undefined
+    const handle = await sp?.open?.(sid, 'read')
+    if (!handle) return []
+    try {
+      const res = await handle.read?.()
+      return Array.isArray(res?.events) ? res.events as { type: string; data?: unknown }[] : []
+    } finally {
+      await handle.close?.()
+    }
+  } catch {
+    return []
+  }
+}
+
+/**
  * 混合式指代消解(ADR-0044):只在 needsQuestionRefinement 触发时花一次 AI one-shot,
  * 正常自包含问题零额外开销。模型失败/超时/输出不合规一律回退同步解析结果。
  */
@@ -1505,20 +1553,10 @@ export async function runHostDebate(
     const subagents = get('subagents') as SubagentsLike | undefined
     if (!subagents) throw new Error('subagents service unavailable')
     const agents = get('agents') as AgentsLike | undefined
-    // 真实会话历史:硬触发时 parent 是自建的(空事件),历史从 sessions.store 按真实 sid 读。
-    // sessions.store.get(sid).session.snapshotEvents(0) → 事件流,与 readParentEvents 同形。
-    const readRealSessionEvents = (realSid: string): { type: string; data?: unknown }[] => {
-      try {
-        if (realSid === '') return []
-        const ss = get('sessions') as unknown as { store?: { get?: (k: string) => unknown } } | undefined
-        const rec = ss?.store?.get?.(realSid) as { session?: { snapshotEvents?: (from?: number) => unknown } } | undefined
-        const snap = rec?.session?.snapshotEvents
-        if (typeof snap !== 'function') return []
-        const evs = snap.call(rec?.session, 0) as { type: string; data?: unknown }[] | undefined
-        return Array.isArray(evs) ? evs : []
-      } catch {
-        return []
-      }
+    // 真实会话历史:硬触发时 parent 是自建的(空事件),历史按真实 sid 从活体/持久化层读。
+    // DSH 0.4 里 ctx.sessions 本身就是 SessionStore,直接 get(sid) → Session.snapshotEvents(0)。
+    const readRealSessionEvents = async (realSid: string): Promise<{ type: string; data?: unknown }[]> => {
+      return readSessionEventsById(ctx, realSid)
     }
     // E(聊天开局):工具入口直接给 parent(天生就是发起会话,cwd 全自动),跳过 sid/自建全套。
     if ((!parent || !parent.session) && sid !== '') {
@@ -1569,10 +1607,10 @@ export async function runHostDebate(
       session.placeholderRaised = false
     }
     if (signal.aborted) throw new Error('aborted')
-    // 历史:真实 parent 读自有事件;自建 parent(硬触发)按真实 sid 从 sessions.store 读,
+    // 历史:真实 parent 读自有事件;自建 parent(硬触发)按真实 sid 读活体或持久化层,
     // 辩手开题能引用前面聊的上下文,不再是孤立的一句话。
     const parentEvents = readParentEvents(parent)
-    const historyEvents = owned !== null ? readRealSessionEvents(sid) : []
+    const historyEvents = owned !== null ? await readRealSessionEvents(sid) : []
     const autoEvents = historyEvents.length > 0 ? historyEvents : parentEvents
     const baseAuto = resolveAuto(autoEvents, hint)
     // 防递归:机器生成的 hold 控制语确定性拦死,绝不进入 AI 提炼流程。
@@ -2562,16 +2600,11 @@ export default {
           }
           if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:agents 服务不可用,无法优化提示词' })
           // 提炼器需要当前会话的真实历史来消解指代;parent 可能是为调用自建的空会话,
-          // 此时按 sid 从 sessions.store 读真实发起会话的事件(与 runHostDebate 同源)。
+          // 此时按 sid 从活体/持久化层读真实发起会话的事件(与 runHostDebate 同源)。
           let historyEvents = readParentEvents(parent)
           if (refineOwned !== null && sid !== '') {
-            try {
-              const ss = get('sessions') as unknown as { store?: { get?: (k: string) => unknown } } | undefined
-              const rec = ss?.store?.get?.(sid) as { session?: { snapshotEvents?: (from?: number) => unknown } } | undefined
-              const snap = rec?.session?.snapshotEvents
-              const evs = typeof snap === 'function' ? snap.call(rec?.session, 0) : undefined
-              if (Array.isArray(evs) && evs.length > 0) historyEvents = evs as { type: string; data?: unknown }[]
-            } catch { /* 读不到就用自建 parent 的空历史 */ }
+            const evs = await readSessionEventsById(ctx, sid)
+            if (evs.length > 0) historyEvents = evs
           }
           const baseAuto = resolveAuto(historyEvents, question)
           const ctl = new AbortController()

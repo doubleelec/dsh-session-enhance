@@ -1471,14 +1471,21 @@ export function extractSessionContext(events: SessionEventLike[], maxChars = CON
     const ev = events[i]
     if (ev.type !== 'user/message' && ev.type !== 'assistant/message') continue
     const data = ev.data as Record<string, unknown> | undefined
+    const source = data?.source as Record<string, unknown> | undefined
+    // 子代理 relay/系统注入不是用户与助手对话,进入提炼 prompt 只会稀释指代对象。
+    if (source?.kind === 'agent-message' || source?.kind === 'agent-instructions'
+      || source?.kind === 'runtime-context' || source?.kind === 'skill-catalog' || source?.kind === 'time-context') continue
     const t = messageText(data?.message ?? data?.content ?? data).trim()
     // 只排除明确的控制指令/面板镜像与无信息确认,不要因正文提及内部工具名而丢整条历史。
     if (t === '' || isDebateContextNoise(t)) continue
     // 指代型承接语(如"请再次就这个问题辩论吧")不含任何问题实体,留着只会稀释背景、
     // 让辩手误把指令当讨论对象;真问题(即使短,如"上 K8s?")保留。
-    const stripped = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim()
-    if (stripped !== '' && isContinuationHint(stripped)) continue
-    texts.unshift(t)
+    const stripped = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
+      .replace(/^\[?Model\s*:[^\n]*\n?/i, '').trim()
+    // 里程碑/小结行常是会话里唯一记载具体辩题与已决结论的地方,保留供指代消解;
+    // 只去模型自报头、系统提示与无信息承接语。
+    if (stripped === '' || isContinuationHint(stripped)) continue
+    texts.unshift(stripped)
   }
   const joined = texts.join('\n\n---\n\n')
   return joined.length > maxChars ? joined.slice(-maxChars) : joined

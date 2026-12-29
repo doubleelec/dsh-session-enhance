@@ -59,7 +59,7 @@ import {
   buildControlRepairPrompt,
   ROUND_SCHEMA_VERSION,
 } from '../../src/debate/debate'
-import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, refineQuestionWithAi, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_SOURCE_MARKER, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
+import { normalizeConfig, extractModelEcho, isRouteIneffective, resolveAuto, readSessionEventsById, refineQuestionWithAi, settledDefsOf, settledItemsOfSession, stepOpen, stepRound, stepSynthesize, sessions, __testControllers, stepOpenResident, stepRoundResident, stepOpenSingle, stepRoundSingle, buildDebateForkSeed, createSingleThread, recordRoundAndJudge, interruptMarkOf, parentBusyOf, interruptPlanOf, interruptParentErrorOf, HOLD_TOOL_NAME, HOLD_SETTLEMENT_GRACE_MS, shouldHoldResolve, holdReturnTextOf, holdRoundLineOf, holdRoundTextOf, holdPromptOf, holdSettledRoundOf, schedulePlaceholderClose, closePlaceholderTurn, waitForDebateSettlement, notifyHoldSettled, executeHoldTool, runHostDebate, mirrorSourceOf, mainNodeSourceOf, appendMirror, MIRROR_SOURCE_KIND, MAIN_NODE_SOURCE_KIND, MAIN_NODE_SOURCE_MARKER, MAIN_NODE_ID_PREFIX, MIRROR_SUMMARY_MAX } from '../../src/index'
 import { toolAllowFor, resolveToolAllow, cageLabel, visibleNamesOf, scopedToolGuard, turnVerdict, DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, STEP_STALL_MS, STEP_HARD_CAP_MS } from '../../src/host/cage'
 import { extractHandoffConclusion, heartbeatOf, epochStopReason, epochStopDetail, isRetriableTurnError, isToolCallProtocolError, annotateTurnError, driveResidentTurn, createResidentPair } from '../../src/host/resident'
 import { settledItemsOf } from '../../src/debate/debate'
@@ -296,9 +296,66 @@ describe('extractSessionContext', () => {
   it('空事件返回空串', () => {
     expect(extractSessionContext([])).toBe('')
   })
+  it('剥离 [Model:] 自报行与子代理 relay 噪声,保留里程碑里的具体辩题', () => {
+    const events = [
+      { type: 'user/message', data: { content: '[Model: opencode-iceman]\n📍 第 3/5 轮小结\n- 判定：R3 ✅' } },
+      { type: 'user/message', data: { source: { kind: 'agent-message' }, content: 'Agent session-abc sent a message: \nping:请返回评审' } },
+      { type: 'user/message', data: { content: '这两个 ETF 哪个更适合做电力基建？' } },
+    ]
+    const ctx = extractSessionContext(events)
+    expect(ctx).toContain('这两个 ETF 哪个更适合做电力基建？')
+    expect(ctx).toContain('第 3/5 轮小结')
+    expect(ctx).not.toContain('[Model:')
+    expect(ctx).not.toContain('sent a message')
+  })
 })
 
 describe('resolveAuto', () => {
+  it('readSessionEventsById: DSH 0.4 ctx.sessions 直接是 SessionStore,get(id) 即 Session', async () => {
+    const evs = [{ type: 'user/message', data: { content: '这两个 ETF 哪个更适合？' } }]
+    const ctx = {
+      get(name: string) {
+        return name === 'sessions' ? {
+          get(id: string) { return id === 'sid-1' ? { snapshotEvents: () => evs } : undefined },
+        } : undefined
+      },
+    }
+    await expect(readSessionEventsById(ctx, 'sid-1')).resolves.toBe(evs)
+    await expect(readSessionEventsById(ctx, 'sid-unknown')).resolves.toEqual([])
+    await expect(readSessionEventsById(ctx, '')).resolves.toEqual([])
+  })
+  it('readSessionEventsById: 兼容 store 包装和 { session } 返回形状', async () => {
+    const evs = [{ type: 'user/message', data: { content: '问题' } }]
+    const ctx = {
+      get(name: string) {
+        return name === 'sessions' ? {
+          store: { get: () => ({ session: { snapshotEvents: () => evs } }) },
+        } : undefined
+      },
+    }
+    await expect(readSessionEventsById(ctx, 'sid-1')).resolves.toBe(evs)
+  })
+  it('readSessionEventsById: 活体缺失时回退持久化层 open(read)', async () => {
+    const evs = [{ type: 'user/message', data: { content: '冷历史' } }]
+    let closed = false
+    const ctx = {
+      get(name: string) {
+        if (name === 'sessions') return { get: () => undefined }
+        if (name === 'sessionPersistence') {
+          return {
+            async open(id: string, access: string) {
+              expect(id).toBe('sid-cold')
+              expect(access).toBe('read')
+              return { read: async () => ({ events: evs }), close: async () => { closed = true } }
+            },
+          }
+        }
+        return undefined
+      },
+    }
+    await expect(readSessionEventsById(ctx, 'sid-cold')).resolves.toBe(evs)
+    expect(closed).toBe(true)
+  })
   it('hint 优先当问题', () => {
     const auto = resolveAuto([], '主库延迟高怎么办')
     expect(auto?.question).toBe('主库延迟高怎么办')
