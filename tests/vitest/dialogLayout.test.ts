@@ -75,7 +75,7 @@ describe('clampStoredHeight/clampStoredWidth', () => {
 })
 
 describe('canCloseDebatePanel', () => {
-  it('disables close in Ready and Running/Polling, allows it only after the debate ends', () => {
+  it('disables close before start and while running/starting, allows it only after the debate ends', () => {
     for (const s of ['idle', 'running', 'polling']) {
       expect(canCloseDebatePanel(s)).toBe(false)
     }
@@ -99,6 +99,12 @@ describe('canCloseDebatePanel', () => {
     expect(actions).toContain("tr('btn.cancel')")
     expect(actions).toContain('cancelIdle')
     expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
+  })
+
+  it('labels the idle state clearly as not started', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(jsx).toContain("'st.idle': '辩论未开始'")
+    expect(jsx).toContain("'st.idle': 'Debate not started'")
   })
 
   it('unifies primary/secondary action buttons across all states', () => {

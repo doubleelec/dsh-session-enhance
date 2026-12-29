@@ -148,7 +148,7 @@ export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: num
 /**
  * ✕ / Esc 一律只表示"关闭面板"(不中断后台辩论),— 才是"收起为胶囊"。
  * 语义固定,不随状态改名;只有辩论已结束(done/failed/stopped)才允许点 ✕ / Esc 关闭:
- * - 就绪态关掉会丢失面板里已写好的辩题草稿 → 禁用,靠显式「取消」退出(并把草稿回写输入框);
+ * - 辩论未开始时关掉会丢失面板里已写好的辩题草稿 → 禁用,靠显式「取消」退出(并把草稿回写输入框);
  * - 运行/开局中关掉会丢失跟局入口 → 禁用,先「停止 / 停止全部」再关。
  */
 export function canCloseDebatePanel(status: string): boolean {

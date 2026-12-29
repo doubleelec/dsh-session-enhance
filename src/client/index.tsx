@@ -75,11 +75,11 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.miniOn': '占位中', 'hold.miniOff': '未占位',
     'interrupt.mark': '⛔ 此处被打断(后续实录是停机前已写完的,之后无新增)',
     'btn.start': '开始辩论', 'btn.cancel': '取消', 'btn.stop': '停止', 'btn.close': '关闭',
-    'btn.closeDisabledIdle': '就绪态禁用关闭以保护已写好的辩题,请点「取消」退出(题目会回填输入框)',
+    'btn.closeDisabledIdle': '辩论未开始时禁用关闭以保护已写好的辩题,请点「取消」退出(题目会回填输入框)',
     'btn.closeDisabledRunning': '辩论进行中,请先停止辩论再关闭',
     'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
     'btn.interrupt': '停止全部(含对话)', 'btn.interruptTip': '同时停掉发起会话里的回复回合(保留你刚说的话)与后台辩论;「停止」只停后台辩论',
-    'st.idle': '就绪', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
+    'st.idle': '辩论未开始', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
     'st.polling': '等待模型执行…', 'st.done': '已完成', 'st.failed': '失败', 'st.stopped': '已停止',
     'draft.hint': '跑完后可复制成果地图回输入框',
     'trigger.copy': '复制成果地图', 'trigger.copied': '已复制,去输入框粘贴',
@@ -139,11 +139,11 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.miniOn': 'holding', 'hold.miniOff': 'no hold',
     'interrupt.mark': '⛔ interrupted here (entries below were finished before stop, nothing after)',
     'btn.start': 'Start debate', 'btn.cancel': 'Cancel', 'btn.stop': 'Stop', 'btn.close': 'Close',
-    'btn.closeDisabledIdle': 'Close is disabled in Ready state to protect the draft; use Cancel (draft returns to composer)',
+    'btn.closeDisabledIdle': 'Close is disabled before the debate starts to protect the draft; use Cancel (draft returns to composer)',
     'btn.closeDisabledRunning': 'Stop the debate before closing',
     'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
     'btn.interrupt': 'Stop all (incl. chat)', 'btn.interruptTip': 'Stop both the chat turn (keeping your message) and the background debate; Stop only stops the debate',
-    'st.idle': 'Ready', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
+    'st.idle': 'Debate not started', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
     'st.polling': 'Waiting for model…', 'st.done': 'Done', 'st.failed': 'Failed', 'st.stopped': 'Stopped',
     'draft.hint': 'Copy the result map back to the composer when done',
     'trigger.copy': 'Copy result map', 'trigger.copied': 'Copied — paste in composer',
@@ -766,7 +766,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     }
   }
 
-  // 就绪态「取消」:不静默丢掉已写好的辩题——有输入桥就把题目回填到输入框草稿,
+  // 辩论未开始态「取消」:不静默丢掉已写好的辩题——有输入桥就把题目回填到输入框草稿,
   // 没有输入桥且写了内容时第一次点先二次确认,避免一击丢稿。
   const [cancelArmed, setCancelArmed] = useState(false)
   const cancelIdle = (): void => {
