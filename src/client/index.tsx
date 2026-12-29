@@ -58,8 +58,8 @@ async function api<T = unknown>(method: string, payload: Record<string, unknown>
 const NS = 'dsh-session-enhance'
 const DICTS: Record<string, Record<string, string>> = {
   zh: {
-    'panel.title': '开放辩论', 'tip': '为开放性问题跑建构 / 挑战 / 制图,产出成果地图',
-    'auto.note': '问题、题型、视角、背景自动从当前会话提取,不用填。',
+    'panel.title': '开放辩论', 'tip': '为开放性问题跑建构 / 挑战 / 制图,产出成果地图(论题可先让 AI 优化)',
+    'auto.note': '论题由你填写(可从输入框带入);可点「提示词优化」让 AI 结合会话上下文提炼,确认后再开始。题型与背景仍自动识别。',
     'auto.question': '问题:', 'auto.type': '题型:', 'auto.lensesUnit': ' 个视角', 'auto.ctx': '背景 ', 'auto.charsUnit': ' 字',
     'type.selection': '选型 / 方案比较', 'type.review': '评审 / 对照验证',
     'type.tradeoff': '权衡 / 决策', 'type.causal': '因果 / 解释',
@@ -638,7 +638,12 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     if (sidToSend === '') { setRefineError('拿不到发起会话 id,请先在目标会话打开对话'); return }
     setRefining(true); setRefineError(null)
     try {
-      const r = await api<{ ok: boolean; question?: string; error?: string }>('refine-question', { question: current, sid: sidToSend })
+      const route = modelOptions[synth] ?? modelOptions[0]
+      const r = await api<{ ok: boolean; question?: string; error?: string }>('refine-question', {
+        question: current,
+        sid: sidToSend,
+        ...(route !== undefined ? { route } : {}),
+      })
       if (!r.ok || !r.question) { setRefineError(r.error ?? '优化失败'); return }
       setQuestion(r.question)
     } catch (e) {

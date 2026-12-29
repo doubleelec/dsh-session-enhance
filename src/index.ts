@@ -1834,7 +1834,10 @@ export async function runHostDebate(
           synthParent = full.agent
           synthParentDispose = full.dispose
         }
-      } catch { /* 建不出就沿用原 parent */ }
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e)
+        mirror(parent, session, `⚠️ 制图 parent 注册失败(${why}),沿用原 parent 试跑;若仍失败将走结构化兜底。`)
+      }
       await stepSynthesize(subagents, synthParent ?? parent, session, signal, {
         onStart: () => live.onStart('制图员写地图中…'),
         onSide: (_role, text) => {
@@ -1844,7 +1847,7 @@ export async function runHostDebate(
           // 缺口年龄同理:从 transcript 原文现算,不猜不编;制图员写了摘要则不打扰原文。
           const decision = extractDecisionSummary(text)
           session.decisionSummary = decision !== '' ? `## ${DECISION_SECTION}\n${decision}` : buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
-          mirrorMain(liveParent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
+          mirrorMain(liveParent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)))
         },
       })
     } catch (e) {
@@ -1856,7 +1859,7 @@ export async function runHostDebate(
       session.errorRecord = rec
       session.decisionSummary = buildFallbackSummary(auto.question, session.rounds, session.stopReason, session.config.maxRounds, gapSpansOf(session))
       mirror(parent, session, `⚠️ 制图员失败(${rec.code}:${rec.message}),交锋实录仍在——已用判定数据兜底收尾,全文见面板 transcript。${debugTailOf(session)}`)
-      mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)) + debugTailOf(session))
+      mirrorMain(parent, session, finalStatement(auto.question, session.decisionSummary, stopReasonText(session)))
     }
     setProgress(session, '已完成')
     session.status = 'done'
@@ -1883,13 +1886,19 @@ export async function runHostDebate(
       session.status = 'stopped'
       session.error = null
       session.errorRecord = null
-      if (p?.session) mirrorMain(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。${debugTailOf(session)}`)
+      if (p?.session) {
+        mirrorMain(p, session, `🛑 辩论已中止${session.config?.auto?.question ? `「${session.config.auto.question}」` : ''}。`)
+        mirror(p, session, `🛑 中止明细${debugTailOf(session)}`)
+      }
     } else {
       session.status = 'failed'
       const rec = classifyDebateError(err, computeDebateStage(session.rounds, session.status))
       session.error = rec.message
       session.errorRecord = rec
-      if (p?.session) mirrorMain(p, session, `❌ 辩论失败（${rec.code}@${rec.stage}）：${rec.message}\n建议：${rec.action}${debugTailOf(session)}`)
+      if (p?.session) {
+        mirrorMain(p, session, `❌ 辩论失败：${rec.message}\n建议：${rec.action}`)
+        mirror(p, session, `❌ 失败明细（${rec.code}@${rec.stage}）${debugTailOf(session)}`)
+      }
     }
     // 失败/中止也要落盘:面板重启后还能看到"这局挂在哪",否则只剩一个丢失的 id。
     await persist(ctx, session)
@@ -2522,9 +2531,14 @@ export default {
           if (!subagents) return writeJson(res, { ok: false, error: 'subagents service unavailable' })
           const parent = sid !== '' ? (agents?.get(sid) ?? undefined) as ParentAgent | undefined : undefined
           if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:请先在目标会话打开对话再优化提示词' })
+          const routeRaw = body.route as { provider?: unknown; model?: unknown } | undefined
+          const route = typeof routeRaw?.provider === 'string' && typeof routeRaw?.model === 'string'
+            ? { provider: routeRaw.provider, model: routeRaw.model }
+            : DEFAULT_CONFIG.synthesizer
           const baseAuto = resolveAuto(readParentEvents(parent), question)
           const ctl = new AbortController()
-          const timer = setTimeout(() => ctl.abort(), 25_000)
+          let timedOut = false
+          const timer = setTimeout(() => { timedOut = true; ctl.abort() }, 25_000)
           try {
             const out = await refineQuestionWithAi({
               auto: baseAuto,
@@ -2532,14 +2546,15 @@ export default {
               subagents,
               parent,
               sessionId: `se-refine-${Date.now().toString(36)}`,
-              route: DEFAULT_CONFIG.synthesizer,
+              route,
               signal: ctl.signal,
               force: true,
             })
-            if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未能给出更好的表述,请手工修改论题后重试' })
+            if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未返回有效的新表述(超时或输出不合规),请重试或手工修改论题' })
             return writeJson(res, { ok: true, question: out.question, questionType: out.questionType })
           } catch (e) {
-            return writeJson(res, { ok: false, error: e instanceof Error ? e.message : String(e) })
+            const msg = e instanceof Error ? e.message : String(e)
+            return writeJson(res, { ok: false, error: timedOut ? '优化超时(25s),请重试或手工修改论题' : `优化失败:${msg}` })
           } finally {
             clearTimeout(timer)
           }

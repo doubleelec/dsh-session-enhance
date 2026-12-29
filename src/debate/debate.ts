@@ -326,8 +326,11 @@ export function isConverged(aAgree: boolean, bAgree: boolean, aAnswer: string, b
  *      回落找真正的用户问题;question 是对意图理解后的清晰描述,不是一句指代)
  *      + 已决事项账本(`settledItemsOf` + 焦点块第三段:中间结论已决不得重开)。
  * v8: + 结论摘要开头三行 framing(主问题/判据/价值判断),parseAnswer 回落时剔除这三行。
+ * v9: + 收敛门放宽:noMaterialChange 降为观测信号,不再卡住真收敛;
+ *      + 指代型辩题交给显式 AI 优化(混合式),不再靠正则穷举用户表达;
+ *      + detectNewInfo 显式无新增声明与套话优先于信号词命中。
  */
-export const STOP_PROTOCOL_VERSION = 8
+export const STOP_PROTOCOL_VERSION = 9
 
 /**
  * agree 自报解析:只认显式接受(大小写/全角/中文容忍)。
