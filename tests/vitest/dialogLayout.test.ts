@@ -101,6 +101,17 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
   })
 
+  it('offers a single Stop button in running state and keeps records until manual close', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
+    expect(actions.match(/className=\{C\('dshe-stop'\)\}/g)?.length).toBe(2) // running 1 + ended 收起 1
+    expect(actions).not.toContain("tr('btn.interrupt')")
+    const stopFn = jsx.slice(jsx.indexOf('const stop = async'), jsx.indexOf('const copyMap ='))
+    expect(stopFn).toContain("api<{ ok: boolean; parentStopped?: boolean; parentError?: string | null }>('interrupt'")
+    expect(stopFn).toContain("setStatus('stopped')")
+    expect(stopFn).not.toContain('props.onClose()')
+  })
+
   it('expands the result panel when polling reaches a terminal state', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const poll = jsx.slice(jsx.indexOf('const poll = useCallback'), jsx.indexOf('版本对账取数'))

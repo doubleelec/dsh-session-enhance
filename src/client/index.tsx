@@ -78,7 +78,6 @@ const DICTS: Record<string, Record<string, string>> = {
     'btn.closeDisabledIdle': '辩论未开始，禁止关闭；如需退出请点「取消」',
     'btn.closeDisabledRunning': '辩论中禁止关闭；如需关闭请先点「停止」',
     'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
-    'btn.interrupt': '停止全部(含对话)', 'btn.interruptTip': '同时停掉发起会话里的回复回合(保留你刚说的话)与后台辩论;「停止」只停后台辩论',
     'st.idle': '辩论未开始', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
     'st.polling': '等待模型执行…', 'st.done': '已完成', 'st.failed': '失败', 'st.stopped': '已停止',
     'draft.hint': '跑完后可复制成果地图回输入框',
@@ -142,7 +141,6 @@ const DICTS: Record<string, Record<string, string>> = {
     'btn.closeDisabledIdle': 'Close disabled before start; use Cancel to exit',
     'btn.closeDisabledRunning': 'Close disabled while running; use Stop first',
     'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
-    'btn.interrupt': 'Stop all (incl. chat)', 'btn.interruptTip': 'Stop both the chat turn (keeping your message) and the background debate; Stop only stops the debate',
     'st.idle': 'Debate not started', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
     'st.polling': 'Waiting for model…', 'st.done': 'Done', 'st.failed': 'Failed', 'st.stopped': 'Stopped',
     'draft.hint': 'Copy the result map back to the composer when done',
@@ -725,22 +723,12 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     void poll(sid)
   }
 
-  const stop = async (): Promise<void> => {
-    if (!sessionId) return
-    try {
-      await api('stop', { id: sessionId })
-      setStatus('stopped')
-      if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
-    } catch (e) {
-      setError(String(e))
-    }
-  }
-
-  // S17 一键双停:停 parent turn(留住用户刚说的话) + abort 后台 debate。
+  // 单一「停止」键:停后台辩论 + 停发起会话回合(留住用户刚说的话)。
+  // 停止只结束运行、面板与记录保留;用户再点 ✕ 才彻底关闭面板。
   // 回包带 parentStopped/parentError:前台没停掉要明说(自建局 no-placeholder-turn
   // 不算错,前台本来就没 turn),不能静默。
   const [interruptNote, setInterruptNote] = useState<string | null>(null)
-  const interrupt = async (): Promise<void> => {
+  const stop = async (): Promise<void> => {
     if (!sessionId) return
     try {
       const r = await api<{ ok: boolean; parentStopped?: boolean; parentError?: string | null }>('interrupt', { id: sessionId })
@@ -1047,9 +1035,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         <div className={C('dshe-actions')}>
           {status === 'running' || status === 'polling'
             ? <div className={C('dshe-btnrow')}>
-                <button className={C('dshe-stop')} onClick={() => { void stop() }} disabled={status === 'polling'} title={status === 'polling' ? '等模型开局:输入框回车后自动跟局' : tr('btn.interruptTip')}>{tr('btn.stop')}</button>
-                {/* S17 停两边:连发起会话的 turn 一起停(用户刚说的话留着)。 */}
-                <button className={C('dshe-stop')} onClick={() => { void interrupt() }} disabled={status === 'polling'} title={tr('btn.interruptTip')}>{tr('btn.interrupt')}</button>
+                <button className={C('dshe-stop')} onClick={() => { void stop() }} disabled={status === 'polling'} title={status === 'polling' ? '等模型开局:输入框回车后自动跟局' : '停止辩论与对话回合，记录保留；再点 ✕ 关闭对话框'}>{tr('btn.stop')}</button>
               </div>
             : (status === 'done' || status === 'failed' || status === 'stopped')
               ? <div className={C('dshe-btnrow')}>
