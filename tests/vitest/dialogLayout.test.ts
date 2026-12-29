@@ -75,26 +75,39 @@ describe('clampStoredHeight/clampStoredWidth', () => {
 })
 
 describe('canCloseDebatePanel', () => {
-  it('allows closing in idle/ended states and disables close only while running/starting', () => {
-    expect(canCloseDebatePanel('running')).toBe(false)
-    expect(canCloseDebatePanel('polling')).toBe(false)
-    for (const s of ['idle', 'done', 'failed', 'stopped']) {
+  it('disables close in Ready and Running/Polling, allows it only after the debate ends', () => {
+    for (const s of ['idle', 'running', 'polling']) {
+      expect(canCloseDebatePanel(s)).toBe(false)
+    }
+    for (const s of ['done', 'failed', 'stopped']) {
       expect(canCloseDebatePanel(s)).toBe(true)
     }
   })
 
-  it('uses the same close semantics for header X, bubble X, Esc and idle Cancel', () => {
+  it('gates header X, bubble X and Esc identically, and offers idle Cancel instead', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const mini = jsx.slice(jsx.indexOf('if (minimized)'), jsx.indexOf('const overlayStyle'))
     const header = jsx.slice(jsx.indexOf("className={C('dshe-header')}"), jsx.indexOf("className={C('dshe-body')}"))
     const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
     for (const part of [mini, header]) {
-      expect(part).toContain('canCloseDebatePanel(status)')
+      expect(part).toContain('disabled={!canCloseDebatePanel(status)}')
       expect(part).toContain('props.onClose')
+      expect(part).toContain("tr('btn.closeDisabledIdle')")
+      expect(part).toContain("tr('btn.closeDisabledRunning')")
     }
     expect(header).toContain('setMinimized(true)')
     expect(actions).toContain("tr('btn.cancel')")
-    expect(actions).toContain('props.onClose')
+    expect(actions).toContain('cancelIdle')
     expect(jsx).toContain('if (!canCloseDebatePanel(statusRef.current)) return')
+  })
+
+  it('unifies primary/secondary action buttons across all states', () => {
+    const css = readFileSync(new URL('../../src/client/panel.module.css', import.meta.url), 'utf8')
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(css.match(/^\.dshe-start\s*\{/gm)?.length).toBe(1)
+    expect(css).toContain('.dshe-start,\n.dshe-stop,\n.dshe-btnrow .dshe-start + .dshe-start {')
+    expect(css).toContain('.dshe-start:disabled,\n.dshe-stop:disabled,')
+    const actions = jsx.slice(jsx.indexOf('<div className={C(\'dshe-actions\')}>'), jsx.indexOf('sessionId !== null && status === \'done\''))
+    expect(actions.match(/className=\{C\('dshe-btnrow'\)\}/g)?.length).toBe(3)
   })
 })

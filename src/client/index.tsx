@@ -75,9 +75,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.miniOn': '占位中', 'hold.miniOff': '未占位',
     'interrupt.mark': '⛔ 此处被打断(后续实录是停机前已写完的,之后无新增)',
     'btn.start': '开始辩论', 'btn.cancel': '取消', 'btn.stop': '停止', 'btn.close': '关闭',
-    'btn.closeDisabled': '辩论进行中,请先停止辩论再关闭',
+    'btn.closeDisabledIdle': '就绪态禁用关闭以保护已写好的辩题,请点「取消」退出(题目会回填输入框)',
+    'btn.closeDisabledRunning': '辩论进行中,请先停止辩论再关闭',
     'btn.refine': '✨ 提示词优化', 'btn.refining': '优化中…',
-    'btn.interrupt': '一键双停', 'btn.interruptTip': '连发起会话的 turn 一起停(用户刚说的话留着),后台辩论同步中止',
+    'btn.interrupt': '停止全部(含对话)', 'btn.interruptTip': '同时停掉发起会话里的回复回合(保留你刚说的话)与后台辩论;「停止」只停后台辩论',
     'st.idle': '就绪', 'st.running': '辩论进行中…(host 后台直驱,开题/交锋/地图自动进面板)',
     'st.polling': '等待模型执行…', 'st.done': '已完成', 'st.failed': '失败', 'st.stopped': '已停止',
     'draft.hint': '跑完后可复制成果地图回输入框',
@@ -138,9 +139,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'hold.miniOn': 'holding', 'hold.miniOff': 'no hold',
     'interrupt.mark': '⛔ interrupted here (entries below were finished before stop, nothing after)',
     'btn.start': 'Start debate', 'btn.cancel': 'Cancel', 'btn.stop': 'Stop', 'btn.close': 'Close',
-    'btn.closeDisabled': 'Stop the debate before closing',
+    'btn.closeDisabledIdle': 'Close is disabled in Ready state to protect the draft; use Cancel (draft returns to composer)',
+    'btn.closeDisabledRunning': 'Stop the debate before closing',
     'btn.refine': '✨ Refine prompt', 'btn.refining': 'Refining…',
-    'btn.interrupt': 'Interrupt both', 'btn.interruptTip': 'Stop the parent turn too (keep what the user just said), abort the background debate',
+    'btn.interrupt': 'Stop all (incl. chat)', 'btn.interruptTip': 'Stop both the chat turn (keeping your message) and the background debate; Stop only stops the debate',
     'st.idle': 'Ready', 'st.running': 'Deliberation running… (host drives open → rounds → map into the panel)',
     'st.polling': 'Waiting for model…', 'st.done': 'Done', 'st.failed': 'Failed', 'st.stopped': 'Stopped',
     'draft.hint': 'Copy the result map back to the composer when done',
@@ -764,6 +766,20 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     }
   }
 
+  // 就绪态「取消」:不静默丢掉已写好的辩题——有输入桥就把题目回填到输入框草稿,
+  // 没有输入桥且写了内容时第一次点先二次确认,避免一击丢稿。
+  const [cancelArmed, setCancelArmed] = useState(false)
+  const cancelIdle = (): void => {
+    const text = question.trim()
+    if (text !== '' && bridgeInsert !== null) {
+      try { bridgeInsert(text) } catch { /* 回填失败退二次确认 */ }
+      props.onClose()
+      return
+    }
+    if (text !== '' && !cancelArmed) { setCancelArmed(true); return }
+    props.onClose()
+  }
+
   /**
    * 收尾陈述一键回填:有 bridgeInsert(输入框注入桥)就填进输入框,否则退剪贴板。
    * 用户看完决策摘要通常紧接着就要接着干活,所以优先回填输入框而不是只复制。
@@ -892,7 +908,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           disabled={!canCloseDebatePanel(status)}
           onClick={(e) => { e.stopPropagation(); props.onClose() }}
           aria-label={tr('btn.close')}
-          title={canCloseDebatePanel(status) ? tr('btn.close') : tr('btn.closeDisabled')}
+          title={canCloseDebatePanel(status) ? tr('btn.close') : status === 'idle' ? tr('btn.closeDisabledIdle') : tr('btn.closeDisabledRunning')}
         >✕</button>
       </div>
     )
@@ -920,7 +936,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           disabled={!canCloseDebatePanel(status)}
           onClick={props.onClose}
           aria-label={tr('btn.close')}
-          title={canCloseDebatePanel(status) ? tr('btn.close') : tr('btn.closeDisabled')}
+          title={canCloseDebatePanel(status) ? tr('btn.close') : status === 'idle' ? tr('btn.closeDisabledIdle') : tr('btn.closeDisabledRunning')}
         >✕</button>
       </div>
       <div className={C('dshe-body')}>
@@ -949,7 +965,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           <span>{tr('auto.question')}</span>
           <textarea
             value={question}
-            onChange={(e) => { setQuestion(e.target.value); setRefineError(null) }}
+            onChange={(e) => { setQuestion(e.target.value); setRefineError(null); setCancelArmed(false) }}
             disabled={status === 'running'}
             rows={2}
             placeholder="输入要辩的问题"
@@ -1029,16 +1045,20 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         )}
         <div className={C('dshe-actions')}>
           {status === 'running' || status === 'polling'
-            ? <>
-                <button className={C('dshe-stop')} onClick={() => { void stop() }} disabled={status === 'polling'} title={status === 'polling' ? '等模型开局:输入框回车后自动跟局' : undefined}>{tr('btn.stop')}</button>
-                {/* S17 一键双停:连发起会话的 turn 一起停(用户刚说的话留着)。 */}
+            ? <div className={C('dshe-btnrow')}>
+                <button className={C('dshe-stop')} onClick={() => { void stop() }} disabled={status === 'polling'} title={status === 'polling' ? '等模型开局:输入框回车后自动跟局' : tr('btn.interruptTip')}>{tr('btn.stop')}</button>
+                {/* S17 停两边:连发起会话的 turn 一起停(用户刚说的话留着)。 */}
                 <button className={C('dshe-stop')} onClick={() => { void interrupt() }} disabled={status === 'polling'} title={tr('btn.interruptTip')}>{tr('btn.interrupt')}</button>
-              </>
+              </div>
             : (status === 'done' || status === 'failed' || status === 'stopped')
-              ? <button className={C('dshe-start')} onClick={() => setMinimized(true)}>收起</button>
+              ? <div className={C('dshe-btnrow')}>
+                  <button className={C('dshe-stop')} onClick={() => setMinimized(true)}>收起</button>
+                </div>
               : <div className={C('dshe-btnrow')}>
                   <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>
-                  <button className={C('dshe-start')} onClick={props.onClose}>{tr('btn.cancel')}</button>
+                  <button className={C('dshe-start')} onClick={cancelIdle}>
+                    {cancelArmed ? '再点一次放弃题目' : tr('btn.cancel')}
+                  </button>
                 </div>}
         </div>
         {sessionId !== null && status === 'done' && turns.length > 0 && (

@@ -1605,6 +1605,8 @@ export async function runHostDebate(
       session.parentSid = null
       session.mirrorToChat = false
       session.placeholderRaised = false
+      // mirrorError 常驻显示:否则面板只说"仅面板(自建 parent)",用户看不出会话区为什么没新增。
+      session.mirrorError = `未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；请先在目标会话发一条消息或重新打开会话后再试`
     }
     if (signal.aborted) throw new Error('aborted')
     // 历史:真实 parent 读自有事件;自建 parent(硬触发)按真实 sid 读活体或持久化层,

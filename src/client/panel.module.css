@@ -65,12 +65,14 @@
 
 .dshe-close:disabled,
 .dshe-mini-close:disabled {
-  opacity: .35;
+  opacity: .45;
   cursor: default;
 }
 
+.dshe-close:disabled:hover,
 .dshe-mini-close:disabled:hover {
-  color: var(--dsw-alias-label-secondary, #bdbdbd);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #9a9a9a);
 }
 
 /* 标题栏小按钮:全屏/最小化,与关闭同风格但字号更小 */
@@ -289,6 +291,7 @@
   display: flex;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 /* 提示词优化行在论题输入框内(.dshe-field),不属于 .dshe-btnrow;必须独立成行规则,
@@ -308,14 +311,19 @@
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35));
   background: transparent;
-  color: var(--dsw-alias-label-primary, #e8e8e8);
+  color: var(--dsw-alias-label-secondary, #9a9a9a);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
+.dshe-refine-btn:not(:disabled):hover {
+  color: var(--dsw-alias-label-primary, #e8e8e8);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
+}
+
 .dshe-refine-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -325,16 +333,6 @@
   font-size: 11px;
   line-height: 1.5;
   color: var(--dsw-alias-label-secondary, #9a9a9a);
-}
-
-.dshe-start {
-  flex: 1 1 0;
-}
-
-.dshe-btnrow .dshe-start + .dshe-start {
-  background: transparent;
-  border: 1px solid var(--dsw-alias-line-default, #c9cdd4);
-  color: inherit;
 }
 
 .dshe-taskdir {
@@ -351,35 +349,50 @@
   cursor: pointer;
 }
 
-.dshe-start {
-  flex: 1;
+/* 操作行主次按钮统一几何:同宽同高同字号,差别只在底色(ADR-0033)。
+   之前 .dshe-start 重复定义两次、.dshe-stop 用不同 padding/字号且无禁用态,现合并为一套。 */
+.dshe-start,
+.dshe-stop,
+.dshe-btnrow .dshe-start + .dshe-start {
+  flex: 1 1 0;
+  min-width: 0;
   padding: 10px;
-  border: none;
   border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.dshe-start {
+  border: 1px solid transparent;
   background: var(--dsw-alias-state-business-primary, #4176e6);
   color: #fff;
-  font-weight: 600;
-  cursor: pointer;
-  font-size: 14px;
 }
 
-.dshe-start:disabled {
-  opacity: 0.5;
-  cursor: default;
+.dshe-start:not(:disabled):hover {
+  filter: brightness(1.08);
 }
 
-.dshe-stop {
-  padding: 10px 14px;
-  border-radius: 10px;
+.dshe-stop,
+.dshe-btnrow .dshe-start + .dshe-start {
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35));
   background: transparent;
   color: var(--dsw-alias-label-secondary, #9a9a9a);
-  cursor: pointer;
 }
 
-.dshe-stop:hover {
+.dshe-stop:not(:disabled):hover,
+.dshe-btnrow .dshe-start + .dshe-start:not(:disabled):hover {
   color: var(--dsw-alias-label-primary, #e8e8e8);
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
+}
+
+.dshe-start:disabled,
+.dshe-stop:disabled,
+.dshe-btnrow .dshe-start + .dshe-start:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .dshe-status {
