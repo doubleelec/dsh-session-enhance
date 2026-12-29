@@ -2561,21 +2561,35 @@ export default {
             }
           }
           if (!parent || !parent.session) return writeJson(res, { ok: false, error: 'no-live-agent:agents 服务不可用,无法优化提示词' })
-          const baseAuto = resolveAuto(readParentEvents(parent), question)
+          // 提炼器需要当前会话的真实历史来消解指代;parent 可能是为调用自建的空会话,
+          // 此时按 sid 从 sessions.store 读真实发起会话的事件(与 runHostDebate 同源)。
+          let historyEvents = readParentEvents(parent)
+          if (refineOwned !== null && sid !== '') {
+            try {
+              const ss = get('sessions') as unknown as { store?: { get?: (k: string) => unknown } } | undefined
+              const rec = ss?.store?.get?.(sid) as { session?: { snapshotEvents?: (from?: number) => unknown } } | undefined
+              const snap = rec?.session?.snapshotEvents
+              const evs = typeof snap === 'function' ? snap.call(rec?.session, 0) : undefined
+              if (Array.isArray(evs) && evs.length > 0) historyEvents = evs as { type: string; data?: unknown }[]
+            } catch { /* 读不到就用自建 parent 的空历史 */ }
+          }
+          const baseAuto = resolveAuto(historyEvents, question)
           const ctl = new AbortController()
           let timedOut = false
           const timer = setTimeout(() => { timedOut = true; ctl.abort() }, 25_000)
           try {
-            const out = await refineQuestionWithAi({
-              auto: baseAuto,
-              hint: question,
-              subagents,
-              parent,
-              sessionId: `se-refine-${Date.now().toString(36)}`,
-              route,
-              signal: ctl.signal,
-              force: true,
+            // 'spawn' 子 agent 完全不继承父会话上下文,必须把历史摘要写进 prompt 本体。
+            const contextLines = baseAuto.context.split('\n').filter((l) => l.trim() !== '' && l.trim() !== '---').slice(-20).join('\n')
+            const prompt = buildQuestionRefinePrompt({
+              candidate: question,
+              context: contextLines,
+              fallbackQuestion: baseAuto.question,
             })
+            const raw = await askSubagent(subagents, parent, `se-refine-${Date.now().toString(36)}`, 'builder', prompt, route, AbortSignal.any([ctl.signal, AbortSignal.timeout(20_000)]))
+            const refined = validateRefinedQuestion(raw, question)
+            const out: NonNullable<DebateConfig['auto']> = refined === null || refined === question
+              ? { ...baseAuto, question: '' }
+              : { ...baseAuto, question: refined, questionType: classifyQuestion(refined).questionType, lenses: classifyQuestion(refined).lenses }
             if (out.question === '') return writeJson(res, { ok: false, error: 'AI 未返回有效的新表述(超时或输出不合规),请重试或手工修改论题' })
             if (out.question === question) return writeJson(res, { ok: false, error: 'AI 未能给出更好的表述,请手工修改论题后重试' })
             return writeJson(res, { ok: true, question: out.question, questionType: out.questionType })
