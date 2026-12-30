@@ -974,6 +974,18 @@ export function resolveAuto(events: { type: string; data?: unknown }[], hint: st
 }
 
 /**
+ * 开局论题解析:承接语优先回落到历史里的具体问题;历史读不到时用用户面板里的
+ * hint 兜底,绝不把已输入的问题判成 empty-question(2026-12-30 实测 bug)。
+ */
+export function resolveStartQuestion(events: { type: string; data?: unknown }[], hint: string): NonNullable<DebateConfig['auto']> {
+  const baseAuto = resolveAuto(events, hint)
+  if (baseAuto.question !== '' || hint.trim() === '') return baseAuto
+  const question = hint.trim()
+  const { questionType, lenses } = classifyQuestion(question)
+  return { ...baseAuto, question, questionType, lenses }
+}
+
+/**
  * 按真实会话 id 从宿主读事件流(与 readParentEvents 同形)。
  * 三级回退:
  *  1) 活体 ctx.sessions.get(sid).snapshotEvents(0) — DSH 0.4 SessionStore 直接就是 store;
@@ -1677,12 +1689,12 @@ export async function runHostDebate(
     const parentEvents = readParentEvents(parent)
     const historyEvents = owned !== null ? await readRealSessionEvents(sid) : []
     const autoEvents = historyEvents.length > 0 ? historyEvents : parentEvents
-    const baseAuto = resolveAuto(autoEvents, hint)
+    const baseAuto = resolveStartQuestion(autoEvents, hint)
     // 防递归:机器生成的 hold 控制语确定性拦死,绝不进入 AI 提炼流程。
     if (isHoldControlText(baseAuto.question) || isHoldControlText(hint)) {
       throw new Error('hold-prompt-as-question:输入内容看起来是上一轮的占位/hold 指令,不是新辩题——请直接写下要辩论的问题,或在 3080/3090 重新打开会话再试')
     }
-    if (baseAuto.question === '') throw new Error('empty-question:输入框没有问题,先写下要辩论的问题再点开始')
+    if (baseAuto.question === '') throw new Error(`empty-question:输入框没有问题(sid=${sid === '' ? '空' : '对不上'},无历史可读),先写下要辩论的问题再点开始`)
     // 论题以用户输入为准:AI 提炼只在用户点「提示词优化」时经 /api/refine-question 显式触发,
     // 启动时绝不静默改写,避免多轮辩论跑在模型自作主张的题上。
     session.config.auto = baseAuto
@@ -1692,7 +1704,7 @@ export async function runHostDebate(
     if (sidMismatch) {
       setProgress(session, resumedMirror !== null
         ? `已启动(会话区镜像已恢复):问题「${auto.question}」`
-        : `已启动(面板内降级):未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；刷新或重新打开当前会话后再试可恢复。问题:「${auto.question}」`)
+        : `已启动(仅面板记录):未绑定发起会话或会话正被占用。问题:「${auto.question}」`)
     }
   mirror(mirrorParent, session, `⚔ 辩论开始:「${auto.question}」\n- 建构 ${session.config.builder.model} vs 挑战 ${session.config.challenger.model}\n- 共 ${session.config.maxRounds} 轮，结束后会自动发总结\n- 过程每轮会同步小结（面板有完整 transcript）`)
     // 前台占位拉起(ADR-0027):对 parent followup 一条 hold 指令,idle 起 turn,running 只排队。
@@ -2970,7 +2982,10 @@ export default {
             const parent = agents.get(sid)
             const sp = ctx.get('sessionPersistence') as { tracker?: { writers?: Map<string, unknown> } } | undefined
             const claimOnly = sp?.tracker?.writers?.get(sid) === null
-            if (!parent?.session) return writeJson(res, { ok: true, live, resolved: false, sessionLive, claimOnly })
+            if (!parent?.session) {
+              const historyCount = (await readSessionEventsById(ctx, sid)).length
+              return writeJson(res, { ok: true, live, resolved: false, sessionLive, claimOnly, historyCount })
+            }
             const header = (parent.session.header ?? {}) as Record<string, unknown>
             let scopeTools: string[] | null = null
             let scopeError: string | null = null
