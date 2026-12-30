@@ -1,25 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { MUNGER_BASELINE_BLOCK, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from '../../src/debate/methodology'
+import { DISCIPLINE_SUGGESTIONS, mungerBaselineBlock, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from '../../src/debate/methodology'
 import { buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt } from '../../src/debate/debate'
 
 describe('domain-agnostic decision baseline', () => {
   it('states all five notions with explicit deliverables and no domain-specific metrics', () => {
-    for (const marker of ['① 大问题与硬约束', '② 同口径量化', '③ 逆向失败模式', '④ 多学科交叉', '⑤ 多因素共振']) {
-      expect(MUNGER_BASELINE_BLOCK).toContain(marker)
+    const block = mungerBaselineBlock('selection')
+    for (const marker of ['① 大问题与硬约束', '② 同口径量化', '③ 逆向失败模式', '④ 多学科交叉', '⑤ 多因素共振与适用边界']) {
+      expect(block).toContain(marker)
     }
-    expect(MUNGER_BASELINE_BLOCK).toContain('不同口径不许混比')
-    expect(MUNGER_BASELINE_BLOCK).toContain('翻转条件')
+    expect(block).toContain('一到两件')
+    expect(block).toContain('不同口径不许混比')
+    expect(block).toContain('修订、收回或改判')
+    expect(block).not.toContain('改选另一候选')
+    expect(block).toContain(DISCIPLINE_SUGGESTIONS.selection)
+    expect(block).not.toContain(DISCIPLINE_SUGGESTIONS.causal)
     for (const jargon of ['ETF', '基金', '管理费', '最大回撤', '夏普']) {
-      expect(MUNGER_BASELINE_BLOCK).not.toContain(jargon)
+      expect(block).not.toContain(jargon)
     }
   })
 
   it('is wired into builder, round, challenger and synthesizer prompts', () => {
     const lenses = [{ id: 'cost', name: '成本', description: 'd' }]
-    expect(buildBuilderPrompt('要不要上 K8s?', lenses, 'selection')).toContain(MUNGER_BASELINE_BLOCK)
-    expect(buildBuilderRoundPrompt('要不要上 K8s?', 'x', 1, 3)).toContain(MUNGER_BASELINE_BLOCK)
+    expect(buildBuilderPrompt('要不要上 K8s?', lenses, 'selection')).toContain(mungerBaselineBlock('selection'))
+    expect(buildBuilderRoundPrompt('要不要上 K8s?', 'x', 1, 3)).toContain(mungerBaselineBlock('selection'))
     const challenger = buildChallengerPrompt('要不要上 K8s?', 'x', '', 1, 3)
     expect(challenger).toContain(MUNGER_CHALLENGE_BLOCK)
+    expect(challenger).toContain('一到两件事')
+    expect(challenger).toContain('修订/收回结论')
     expect(buildSynthesizerPrompt('要不要上 K8s?', 'x', 'selection')).toContain(MUNGER_SYNTH_BLOCK)
   })
 })

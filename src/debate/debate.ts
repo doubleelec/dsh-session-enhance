@@ -7,7 +7,7 @@
  */
 import type { LensTemplate, QuestionType } from './lenses'
 import { defaultLensIds } from './lenses'
-import { MUNGER_BASELINE_BLOCK, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from './methodology'
+import { mungerBaselineBlock, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from './methodology'
 
 /** 断言类型:事实 / 推理 / 价值判断(ADR-0005)。 */
 export type ClaimKind = 'fact' | 'reasoning' | 'value'
@@ -1544,7 +1544,7 @@ export function buildBuilderPrompt(question: string, lenses: LensTemplate[], que
     `问题: ${question}`,
     ctxBlock,
     `题型: ${questionType}`,
-    MUNGER_BASELINE_BLOCK,
+    mungerBaselineBlock(questionType),
     `你负责的视角(lens):`,
     `${lensList}`,
     ``,
@@ -1597,7 +1597,7 @@ export function buildBuilderRoundPrompt(
     `问题: ${question}`,
     ctxBlock,
     focusBlock,
-    MUNGER_BASELINE_BLOCK,
+    mungerBaselineBlock(classifyQuestion(question).questionType),
     `挑战者本轮输出:`,
     `${challengerOutput}`,
     ``,
