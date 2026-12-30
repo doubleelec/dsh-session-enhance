@@ -185,7 +185,7 @@ async function askSubagentOnce(
   const onAbort = (): void => timeout.abort(signal.reason)
   if (signal.aborted) onAbort()
   else signal.addEventListener('abort', onAbort, { once: true })
-  const timeoutMessage = (): string => `subagent-${role}:timeout(${stepTimeoutMs / 60000}min,写超时,已中止)`
+  const timeoutMessage = (): string => `subagent-${role}:timeout(${stepTimeoutMs / 60000}min,写超时,已中止,route=${route.provider}/${route.model})`
   try {
     // one-shot 经 startActivation 起(宿主 seam 已从 start 换成具名 provider + delivery):
     // 请求体不再接受 toolFilter(只认 cwd/agentPreset/prompt/parent/signal/agentOptions/…).白名单笼

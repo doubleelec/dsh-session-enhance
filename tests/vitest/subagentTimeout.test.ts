@@ -10,6 +10,6 @@ describe('askSubagent activation timeout', () => {
     void disposed
     await expect(
       askSubagent(subagents, { session: { id: 's1' } } as any, 's1', 'synthesizer', '写地图', { provider: 'p', model: 'm' }, new AbortController().signal, 60),
-    ).rejects.toThrow('subagent-synthesizer:timeout(0.001min,写超时,已中止)')
+    ).rejects.toThrow('subagent-synthesizer:timeout(0.001min,写超时,已中止,route=p/m)')
   })
 })
