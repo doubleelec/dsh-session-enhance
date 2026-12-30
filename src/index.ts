@@ -733,12 +733,24 @@ async function openStore(ctx: Context): Promise<KvUnitLike | null> {
 async function persist(ctx: Context, session: DebateSession): Promise<void> {
   const unit = await openStore(ctx)
   if (unit === null) { session.persistError = storeError ?? 'storage-unavailable'; return }
-  try {
-    await unit.putRecord(STORAGE_TABLE, session.id, toRecord(session))
-    session.persistError = null
-  } catch (e) {
-    session.persistError = e instanceof Error ? e.message : String(e)
+  let lastErr: unknown = null
+  // Windows 下临时文件 rename 偶发 EPERM(杀软/索引器或另一进程短暂占用),短退避重试。
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await unit.putRecord(STORAGE_TABLE, session.id, toRecord(session))
+      session.persistError = null
+      return
+    } catch (e) {
+      lastErr = e
+      const msg = String(e)
+      if (attempt < 2 && /EPERM|EACCES|EBUSY/i.test(msg)) {
+        await new Promise((resolve) => setTimeout(resolve, 80 * (attempt + 1)))
+        continue
+      }
+      break
+    }
   }
+  session.persistError = lastErr instanceof Error ? lastErr.message : String(lastErr)
 }
 
 /**
