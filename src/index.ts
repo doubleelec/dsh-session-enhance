@@ -2924,10 +2924,15 @@ export default {
             } | undefined
             if (!agents) return writeJson(res, { ok: false, error: 'agents service unavailable' })
             const live = agents.list().map((a) => a.session?.id ?? '?')
+            // 同时报 sessions 表活体(web 端持有写句柄却没注册 agent 时,镜像只能靠它)。
+            const ss = ctx.get('sessions') as { get?: (id: string) => unknown; store?: { keys?: () => Iterable<string> } } | undefined
+            const keys = ss?.store?.keys
+            const liveSessions = typeof keys === 'function' ? [...keys.call(ss?.store)] : []
             const sid = typeof body.sid === 'string' ? body.sid : ''
-            if (sid === '') return writeJson(res, { ok: true, live })
+            const sessionLive = sid !== '' ? ss?.get?.(sid) !== undefined : false
+            if (sid === '') return writeJson(res, { ok: true, live, liveSessions })
             const parent = agents.get(sid)
-            if (!parent?.session) return writeJson(res, { ok: true, live, resolved: false })
+            if (!parent?.session) return writeJson(res, { ok: true, live, resolved: false, sessionLive })
             const header = (parent.session.header ?? {}) as Record<string, unknown>
             let scopeTools: string[] | null = null
             let scopeError: string | null = null
