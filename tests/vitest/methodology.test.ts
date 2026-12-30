@@ -5,12 +5,13 @@ import { buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, bui
 describe('domain-agnostic decision baseline', () => {
   it('states all five notions with explicit deliverables and no domain-specific metrics', () => {
     const block = mungerBaselineBlock('selection')
-    for (const marker of ['① 大问题与硬约束', '② 同口径量化', '③ 逆向失败模式', '④ 多学科交叉', '⑤ 多因素共振与适用边界']) {
+    for (const marker of ['① 大问题与硬约束', '② 同口径量化', '③ 逆向失败模式', '④ 多学科交叉', '⑤ 多因素共同作用']) {
       expect(block).toContain(marker)
     }
     expect(block).toContain('一到两件')
     expect(block).toContain('不同口径不许混比')
-    expect(block).toContain('修订、收回或改判')
+    expect(block).toContain('叠加、放大或相互抵消')
+    expect(block).not.toContain('适用边界')
     expect(block).not.toContain('改选另一候选')
     expect(block).toContain('示例')
     expect(block).toContain(DISCIPLINE_EXAMPLES.selection)
@@ -29,7 +30,7 @@ describe('domain-agnostic decision baseline', () => {
     const challenger = buildChallengerPrompt('要不要上 K8s?', 'x', '', 1, 3)
     expect(challenger).toContain(MUNGER_CHALLENGE_BLOCK)
     expect(challenger).toContain('一到两件事')
-    expect(challenger).toContain('修订/收回结论')
+    expect(challenger).toContain('叠加/抵消关系')
     expect(challenger).toContain('示例非硬性科目')
     expect(buildSynthesizerPrompt('要不要上 K8s?', 'x', 'selection')).toContain(MUNGER_SYNTH_BLOCK)
   })
