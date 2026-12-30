@@ -109,12 +109,12 @@ describe('canCloseDebatePanel', () => {
   })
 
   it('anchors the default bubble above the composer, right-aligned inside its width', () => {
-    // composer: left=300, right=1000, top=700; bubble: 160x36; gap=8
+    // composer: left=300, right=1000, top=700; bubble: 160x36; gap=8; rightInset=56
     const pos = anchorMiniToComposer({ left: 300, right: 1000, top: 700, bottom: 760, width: 700, height: 60 }, { width: 160, height: 36 }, 1280, 800)
-    expect(pos).toEqual({ x: 832, y: 656 })
+    expect(pos).toEqual({ x: 776, y: 656 })
     expect(pos.y + 36).toBeLessThan(700)
     expect(pos.x).toBeGreaterThanOrEqual(300)
-    expect(pos.x + 160).toBeLessThanOrEqual(1000)
+    expect(pos.x + 160).toBeLessThanOrEqual(1000 - 8 - 56)
     // 窄输入框:整条贴输入框左内边,仍不越界
     const narrow = anchorMiniToComposer({ left: 300, right: 420, top: 700, bottom: 760, width: 120, height: 60 }, { width: 160, height: 36 }, 1280, 800)
     expect(narrow.x).toBe(308)
@@ -124,7 +124,7 @@ describe('canCloseDebatePanel', () => {
     // 手机窄屏:气泡仍在可视区内、右对齐于输入框之内
     const phone = anchorMiniToComposer({ left: 12, right: 380, top: 700, bottom: 780, width: 368, height: 80 }, { width: 180, height: 36 }, 392, 844)
     expect(phone.x).toBeGreaterThanOrEqual(12)
-    expect(phone.x + 180).toBeLessThanOrEqual(380)
+    expect(phone.x + 180).toBeLessThanOrEqual(380 - 8 - 56)
     expect(phone.y).toBe(656)
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     expect(jsx).toContain("document.querySelector<HTMLElement>('[data-composer-card]')")

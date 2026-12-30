@@ -148,7 +148,8 @@ export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: num
 export interface RectLike { left: number; top: number; right: number; bottom: number; width?: number; height?: number }
 
 /**
- * 气泡默认落点:会话输入框的右上方——纵向在输入框上方,横向右对齐且整条落在输入框宽度内。
+ * 气泡默认落点:会话输入框的右上方——纵向在输入框上方,横向从输入框右端再左收
+ * `rightInset`,躲开右端发送/模型等操作按钮,同时整条落在输入框宽度内。
  * 仅当用户没有手动拖过(miniPos=null)时使用;若空间不足则钳回可视区。
  */
 export function anchorMiniToComposer(
@@ -157,8 +158,9 @@ export function anchorMiniToComposer(
   vw: number,
   vh: number,
   gap = 8,
+  rightInset = 56,
 ): MiniPos {
-  const right = composer.right - gap
+  const right = composer.right - gap - rightInset
   const left = Math.max(composer.left + gap, right - bubble.width)
   const top = composer.top - bubble.height - gap
   return clampMiniPos({ x: left, y: top }, vw, vh, bubble.width, bubble.height) ?? { x: left, y: top }
