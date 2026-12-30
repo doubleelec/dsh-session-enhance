@@ -1228,7 +1228,9 @@ export function evaluateStopDecision(rounds: DebateRound[], maxRounds: number): 
   if (agreed) {
     // S29/S30 convergence gate.
     if (auditBlocked) return prevAuditBlocked ? 'evidence_insufficient' : 'framework_aligned'
-    if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared && gates.noMaterialChange) return 'convergence'
+    // noMaterialChange 只作观测信号(见 evaluateStopGates 注释):双方 agree 且答案一致、
+    // 门控全过时即收敛,不再因模型在"本轮变化"里复述立场(hasNewInfo=true)空烧轮次。
+    if (gates.minRoundsMet && gates.answersAligned && gates.highPriorityPendingCleared) return 'convergence'
     return 'framework_aligned'
   }
   if (auditBlocked && prevAuditBlocked) return 'evidence_insufficient'

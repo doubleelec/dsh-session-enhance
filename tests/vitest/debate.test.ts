@@ -567,6 +567,14 @@ describe('stop protocol', () => {
     expect(evaluateStopDecision([r1, r2], 5)).toBe('framework_aligned')
   })
 
+  it('双方 agree 且答案一致、门控全过即收敛,不因 hasNewInfo=true 空烧轮次', () => {
+    const a = 'agree=true\nanswer=选A'
+    const r1 = toDebateRound(1, a, 'agree=false\nanswer=选A', '')
+    const r2 = toDebateRound(2, a, a, a)
+    expect(r2.hasNewInfo).toBe(true)
+    expect(evaluateStopDecision([r1, r2], 5)).toBe('convergence')
+  })
+
   it('S30 幻觉指针阻断收敛', () => {
     const builder = 'agree=true\nanswer=选A\n## 详细论证\n见 src/not-exist.ts'
     const challenger = 'agree=true\nanswer=选A\n## 详细论证\n同意\n本轮没有新增缺口'
