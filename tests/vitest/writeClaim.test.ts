@@ -52,6 +52,7 @@ describe('acquireMirrorParent', () => {
     }
     const ctx = { get: () => ({ tracker: { writers: new Map(), releaseClaim: () => {} } }) }
     const out = await acquireMirrorParent(ctx, agents, 's1')
-    expect(out?.agent).toBe(racedAgent)
+    expect(out.agent).toBe(racedAgent)
+    expect(out.reason).toBeNull()
   })
 })

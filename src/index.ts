@@ -1556,8 +1556,8 @@ export async function acquireMirrorParent(
   ctx: unknown,
   agents: AgentsLike | undefined,
   sid: string,
-): Promise<{ agent: ParentAgent; dispose(): Promise<void> } | null> {
-  if (sid === '') return null
+): Promise<{ agent: ParentAgent; dispose(): Promise<void>; reason: string | null }> {
+  if (sid === '') return { agent: undefined as unknown as ParentAgent, dispose: async () => {}, reason: 'sid 为空' }
   const get = (ctx as { get?: (name: string) => unknown } | undefined)?.get
   const ss = typeof get === 'function' ? get.call(ctx, 'sessions') as { get?: (id: string) => unknown } | undefined : undefined
   const liveFromStore = (): { agent: ParentAgent; dispose(): Promise<void> } | null => {
@@ -1570,27 +1570,30 @@ export async function acquireMirrorParent(
     return null
   }
   const first = liveFromStore()
-  if (first !== null) return first
-  if (!agents?.resume) return null
+  if (first !== null) return { ...first, reason: null }
+  if (!agents?.resume) return { agent: undefined as unknown as ParentAgent, dispose: async () => {}, reason: 'agents.resume 不可用' }
   clearStaleWriteClaim(ctx, sid)
-  let owned: { agent: unknown; dispose(): Promise<void> } | null = null
-  let conflict = false
-  try {
-    owned = await agents.resume({ resumeSessionId: sid })
-  } catch (e) {
-    conflict = String(e).includes('already owned')
-    if (!conflict) return null
-    // 与 web 端 resume 抢同一会话:等赢家发布活体后复用,而不是误报"宿主占用"。
-    for (let i = 0; i < 15; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      const raced = liveFromStore()
-      if (raced !== null) return raced
-    }
-    if (clearStaleWriteClaim(ctx, sid)) {
-      try { owned = await agents.resume({ resumeSessionId: sid }) } catch { return null }
+  // web 端常在页面打开/切会话时对同一 sid 做一次 attach→resume;单写者只能有一个赢家,
+  // 且赢家也可能 setup 失败后释放句柄。循环等待并重试,直到拿到活体或明确超时。
+  let failure: unknown = null
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const live = liveFromStore()
+    if (live !== null) return { ...live, reason: null }
+    clearStaleWriteClaim(ctx, sid)
+    try {
+      const owned = await agents.resume({ resumeSessionId: sid })
+      return { agent: owned.agent as ParentAgent, dispose: owned.dispose, reason: null }
+    } catch (e) {
+      failure = e
+      const msg = String(e)
+      // 非单写者冲突(如会话不存在)等重试也没用,直接返回原因。
+      if (!msg.includes('already owned') && !msg.includes('writer-held')) {
+        return { agent: undefined as unknown as ParentAgent, dispose: async () => {}, reason: msg }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400))
     }
   }
-  return owned === null ? null : { agent: owned.agent as ParentAgent, dispose: owned.dispose }
+  return { agent: undefined as unknown as ParentAgent, dispose: async () => {}, reason: String(failure ?? '无活体且 resume 未返回') }
 }
 
 /** 标记失败并抛错(host 直驱用)。 */
@@ -1692,14 +1695,15 @@ export async function runHostDebate(
       session.mirrorToChat = false
       session.placeholderRaised = false
       // 复用活体或 resume 落盘会话来写镜像(开题/每轮/结论);不唤醒模型、不占位 turn。
-      resumedMirror = await acquireMirrorParent(ctx, agents, sid)
-      if (resumedMirror !== null) {
-        mirrorParent = resumedMirror.agent
+      const acquired = await acquireMirrorParent(ctx, agents, sid)
+      if (acquired.reason === null) {
+        resumedMirror = { agent: acquired.agent, dispose: acquired.dispose }
+        mirrorParent = acquired.agent
         session.mirrorToChat = true
         session.parentSid = sid
         session.mirrorError = null
       } else {
-        session.mirrorError = '未绑定发起会话或会话正被宿主占用，本局仅面板记录'
+        session.mirrorError = `未写入会话区(sid=${sid === '' ? '空' : sid.slice(0, 20)}…):${acquired.reason.slice(0, 160)}`
       }
     }
     if (signal.aborted) throw new Error('aborted')
@@ -2993,7 +2997,7 @@ export default {
             await r.dispose()
             return writeJson(res, out)
           } catch (e) {
-            return writeJson(res, { ok: false, error: e instanceof Error ? e.message : String(e) })
+            return writeJson(res, { ok: false, error: e instanceof Error ? e.message : String(e), stack: e instanceof Error ? e.stack : null })
           } finally {
             clearTimeout(timer)
           }

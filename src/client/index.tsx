@@ -429,6 +429,18 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     void follow(restoredActiveId)
     setRestoredActiveId(null)
   }, [restoredActiveId, status])
+  // 已结束的辩论也要能从面板点开,避免刷新后"辩论不见了"。
+  const [history, setHistory] = useState<Array<{ id: string; question: string; status: string; createdAt: number }>>([])
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const r = await api<{ ok: boolean; sessions?: typeof history }>('history', {})
+        if (alive && r.ok && Array.isArray(r.sessions)) setHistory(r.sessions.slice(0, 20))
+      } catch { /* host 无路由时忽略 */ }
+    })()
+    return () => { alive = false }
+  }, [])
   // Esc 监听只挂一次,用 ref 读最新状态/关闭回调,避免闭包锁死初始 'idle'。
   const statusRef = useRef(status)
   statusRef.current = status
@@ -1098,6 +1110,22 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         {restored && (
           <div className={C('dshe-restored')}>{tr('report.restored')}</div>
         )}
+        {status === 'idle' && history.length > 0 && (
+          <div className={C('dshe-field')}>
+            <span>最近辩论(点开查看结果)</span>
+            <select
+              value=""
+              onChange={(e) => { if (e.target.value !== '') void follow(e.target.value) }}
+            >
+              <option value="">选择历史辩论…</option>
+              {history.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.status} · {(h.question || h.id).slice(0, 40)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className={C('dshe-actions')}>
           {status === 'running' || status === 'polling'
             ? <div className={C('dshe-btnrow')}>
@@ -1247,6 +1275,18 @@ function DebateRoot(props: { useSessions?: (s: unknown) => unknown }): React.Rea
   const [taskOpen, setTaskOpen] = useState(taskPanelOpen)
   useEffect(() => subscribeOpen(setOpen), [])
   useEffect(() => subscribeTaskOpen(setTaskOpen), [])
+  // 根级找回运行中辩论:页面刷新后 DebateDialog 根本不会挂载,只有常驻的 DebateRoot
+  // 能查 /api/active 并自动打开面板,否则"辩论中对话框和气泡全不见"。
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const r = await api<{ ok: boolean; id?: string | null }>('active', {})
+        if (alive && r.ok && r.id) setPanelOpen(true)
+      } catch { /* host 无路由时保持现状 */ }
+    })()
+    return () => { alive = false }
+  }, [])
   useEffect(() => {
     openPanel = () => setPanelOpen(true)
     return () => { if (openPanel !== null) openPanel = null }
