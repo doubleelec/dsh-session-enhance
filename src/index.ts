@@ -1547,6 +1547,52 @@ export function clearStaleWriteClaim(ctx: unknown, sid: string): boolean {
   }
 }
 
+/**
+ * 拿到可写会话区镜像的 parent:先复用活体;否则 resume 落盘会话。
+ * web 端可能同时对同一 sid 做 api-session/attach → resume,单写者只允许一个赢家,
+ * 撞 SessionAlreadyOwnedError 时短轮询等待赢家发布 agent/session,再直接复用它。
+ */
+export async function acquireMirrorParent(
+  ctx: unknown,
+  agents: AgentsLike | undefined,
+  sid: string,
+): Promise<{ agent: ParentAgent; dispose(): Promise<void> } | null> {
+  if (sid === '') return null
+  const get = (ctx as { get?: (name: string) => unknown } | undefined)?.get
+  const ss = typeof get === 'function' ? get.call(ctx, 'sessions') as { get?: (id: string) => unknown } | undefined : undefined
+  const liveFromStore = (): { agent: ParentAgent; dispose(): Promise<void> } | null => {
+    const agent = agents?.get(sid) as ParentAgent | undefined
+    if (agent?.session) return { agent, dispose: async () => {} }
+    const session = ss?.get?.(sid) as ParentAgent['session'] | undefined
+    if (session && typeof session.append === 'function') {
+      return { agent: { session } as ParentAgent, dispose: async () => {} }
+    }
+    return null
+  }
+  const first = liveFromStore()
+  if (first !== null) return first
+  if (!agents?.resume) return null
+  clearStaleWriteClaim(ctx, sid)
+  let owned: { agent: unknown; dispose(): Promise<void> } | null = null
+  let conflict = false
+  try {
+    owned = await agents.resume({ resumeSessionId: sid })
+  } catch (e) {
+    conflict = String(e).includes('already owned')
+    if (!conflict) return null
+    // 与 web 端 resume 抢同一会话:等赢家发布活体后复用,而不是误报"宿主占用"。
+    for (let i = 0; i < 15; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const raced = liveFromStore()
+      if (raced !== null) return raced
+    }
+    if (clearStaleWriteClaim(ctx, sid)) {
+      try { owned = await agents.resume({ resumeSessionId: sid }) } catch { return null }
+    }
+  }
+  return owned === null ? null : { agent: owned.agent as ParentAgent, dispose: owned.dispose }
+}
+
 /** 标记失败并抛错(host 直驱用)。 */
 export function failSession(session: DebateSession, err: unknown, stage: 'framing' | 'dispute' | 'evidence' | 'convergence_check' | 'synth' | 'unknown' = 'unknown'): never {
   session.status = 'failed'
@@ -1645,42 +1691,15 @@ export async function runHostDebate(
       session.parentSid = null
       session.mirrorToChat = false
       session.placeholderRaised = false
-      // 优先复用 sessions 表里已存在的活体会话(web 端持有写句柄时 resume 会撞"already owned");
-      // 找不到再尝试 resume 落盘会话来写镜像(开题/每轮/结论):不唤醒模型、不占位 turn,用完即 dispose。
-      const ss = get('sessions') as { get?: (id: string) => unknown } | undefined
-      const liveSession = sid !== '' ? ss?.get?.(sid) as ParentAgent['session'] | undefined : undefined
-      if (liveSession && typeof liveSession.append === 'function') {
-        resumedMirror = { agent: { session: liveSession } as ParentAgent, dispose: async () => {} }
+      // 复用活体或 resume 落盘会话来写镜像(开题/每轮/结论);不唤醒模型、不占位 turn。
+      resumedMirror = await acquireMirrorParent(ctx, agents, sid)
+      if (resumedMirror !== null) {
         mirrorParent = resumedMirror.agent
         session.mirrorToChat = true
         session.parentSid = sid
         session.mirrorError = null
-      } else if (sid !== '' && typeof (agents as AgentsLike | undefined)?.resume === 'function') {
-        clearStaleWriteClaim(ctx, sid)
-        let resumeErr: unknown = null
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const r = await (agents as AgentsLike).resume!({ resumeSessionId: sid })
-            resumedMirror = { agent: r.agent as ParentAgent, dispose: r.dispose }
-            mirrorParent = r.agent as ParentAgent
-            session.mirrorToChat = true
-            session.parentSid = sid
-            session.mirrorError = null
-            resumeErr = null
-            break
-          } catch (e) {
-            resumeErr = e
-            // 首次撞 already owned 时,可能刚好是 web 端卡住的裸 claim;清一次再试。
-            if (attempt === 0 && String(e).includes('already owned') && clearStaleWriteClaim(ctx, sid)) continue
-            break
-          }
-        }
-        if (resumeErr !== null) {
-          session.mirrorError = '当前会话正被宿主占用，本局仅面板记录'
-        }
       } else {
-        // mirrorError 常驻显示:否则面板只说"仅面板(自建 parent)",用户看不出会话区为什么没新增。
-        session.mirrorError = '未绑定发起会话，本局仅面板记录'
+        session.mirrorError = '未绑定发起会话或会话正被宿主占用，本局仅面板记录'
       }
     }
     if (signal.aborted) throw new Error('aborted')
@@ -2959,6 +2978,29 @@ export default {
       },
       {
         kind: 'exact',
+        path: '/dsh-session-enhance/api/debug-resume',
+        handler: async (req, res) => {
+          // 诊断:尝试按 sid 恢复活体(5s 超时),判断是会话文件/写入句柄卡住还是面板 sid 问题。
+          const body = await readJsonBody(req)
+          const sid = typeof body.sid === 'string' ? body.sid : ''
+          const agents = ctx.get('agents') as AgentsLike | undefined
+          if (sid === '' || !agents?.resume) return writeJson(res, { ok: false, error: 'sid or resume unavailable' })
+          const ctl = new AbortController()
+          const timer = setTimeout(() => ctl.abort(new Error('probe-timeout-5s')), 5_000)
+          try {
+            const r = await agents.resume({ resumeSessionId: sid })
+            const out = { ok: true, agentId: (r.agent as { id?: string })?.id }
+            await r.dispose()
+            return writeJson(res, out)
+          } catch (e) {
+            return writeJson(res, { ok: false, error: e instanceof Error ? e.message : String(e) })
+          } finally {
+            clearTimeout(timer)
+          }
+        },
+      },
+      {
+        kind: 'exact',
         path: '/dsh-session-enhance/api/debug-agent',
         handler: async (req, res) => {
           // 自检:host 能否按 sid 拿到活体 parent(零模型成本,不起子 agent)。
@@ -2976,15 +3018,20 @@ export default {
             const ss = ctx.get('sessions') as { get?: (id: string) => unknown; store?: { keys?: () => Iterable<string> } } | undefined
             const keys = ss?.store?.keys
             const liveSessions = typeof keys === 'function' ? [...keys.call(ss?.store)] : []
+            const sp = ctx.get('sessionPersistence') as { tracker?: { writers?: Map<string, unknown> } } | undefined
+            const writers = sp?.tracker?.writers
             const sid = typeof body.sid === 'string' ? body.sid : ''
             const sessionLive = sid !== '' ? ss?.get?.(sid) !== undefined : false
-            if (sid === '') return writeJson(res, { ok: true, live, liveSessions })
+            if (sid === '') return writeJson(res, { ok: true, live, liveSessions, writerIds: writers ? [...writers.keys()] : [] })
             const parent = agents.get(sid)
-            const sp = ctx.get('sessionPersistence') as { tracker?: { writers?: Map<string, unknown> } } | undefined
-            const claimOnly = sp?.tracker?.writers?.get(sid) === null
+            const writerEntry = writers?.get(sid)
+            const claimOnly = writerEntry === null
+            const writerInfo = writerEntry != null && typeof writerEntry === 'object'
+              ? { ctor: (writerEntry as { constructor?: { name?: string } }).constructor?.name, state: (writerEntry as { state?: unknown }).state }
+              : null
             if (!parent?.session) {
               const historyCount = (await readSessionEventsById(ctx, sid)).length
-              return writeJson(res, { ok: true, live, resolved: false, sessionLive, claimOnly, historyCount })
+              return writeJson(res, { ok: true, live, resolved: false, sessionLive, claimOnly, writerInfo, historyCount })
             }
             const header = (parent.session.header ?? {}) as Record<string, unknown>
             let scopeTools: string[] | null = null

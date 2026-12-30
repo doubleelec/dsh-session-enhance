@@ -145,7 +145,7 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain("api<{ ok: boolean; id?: string | null }>('active', {})")
     expect(jsx).toContain('void follow(restoredActiveId)')
     expect(host).toContain("path: '/dsh-session-enhance/api/active'")
-    expect(host).toContain('.resume!({ resumeSessionId: sid })')
+    expect(host).toContain('acquireMirrorParent(')
     expect(host).toContain('ss?.get?.(sid)')
     expect(host).toContain('mirror(mirrorParent, session')
   })

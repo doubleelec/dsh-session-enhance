@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clearStaleWriteClaim, resolveStartQuestion } from '../../src/index'
+import { acquireMirrorParent, clearStaleWriteClaim, resolveStartQuestion } from '../../src/index'
 
 describe('clearStaleWriteClaim', () => {
   it('clears an orphaned in-process claim with no live handle', () => {
@@ -37,5 +37,21 @@ describe('resolveStartQuestion', () => {
     const events = [{ type: 'user/message', data: { content: '这两个 ETF 哪个更适合做电力基建？' } }]
     expect(resolveStartQuestion(events, '再辩一轮').question).toBe('这两个 ETF 哪个更适合做电力基建？')
     expect(resolveStartQuestion(events, '主库延迟高怎么办').question).toBe('主库延迟高怎么办')
+  })
+})
+
+describe('acquireMirrorParent', () => {
+  it('reuses the agent published by a concurrent web resume after a writer conflict', async () => {
+    const racedAgent = { session: { id: 's1', append() {} } }
+    const agents: any = {
+      get: (_id: string) => undefined,
+      async resume() {
+        setTimeout(() => { agents.get = () => racedAgent }, 60)
+        throw new Error('session "s1" is already owned by an active write handle')
+      },
+    }
+    const ctx = { get: () => ({ tracker: { writers: new Map(), releaseClaim: () => {} } }) }
+    const out = await acquireMirrorParent(ctx, agents, 's1')
+    expect(out?.agent).toBe(racedAgent)
   })
 })
