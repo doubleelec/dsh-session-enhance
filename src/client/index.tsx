@@ -748,6 +748,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   }
 
   const start = async (): Promise<void> => {
+    // 优化请求在飞时题目尚未定稿,禁止开局,避免开始的到底是原文还是优化结果含糊。
+    if (refining) return
     setError(null); setInterruptNote(null); setTurns([]); setCopied(false); setResolved(null); setProgress('')
     setStopReason(null); setRoundAudits([]); setMode(''); setMirrorCount(0); setMirrorError(null); setStreams({}); setDecision(null)
     stickRef.current = true
@@ -1047,7 +1049,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
           <textarea
             value={question}
             onChange={(e) => { setQuestion(e.target.value); setRefineError(null); setCancelArmed(false) }}
-            disabled={status === 'running'}
+            disabled={status === 'running' || refining}
             rows={2}
             placeholder="输入要辩的问题"
           />
@@ -1150,7 +1152,12 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
                   <button className={C('dshe-stop')} onClick={() => setMinimized(true)}>收起</button>
                 </div>
               : <div className={C('dshe-btnrow')}>
-                  <button className={C('dshe-start')} onClick={() => { void start() }}>{tr('btn.start')}</button>
+                  <button
+                    className={C('dshe-start')}
+                    onClick={() => { void start() }}
+                    disabled={refining}
+                    title={refining ? '提示词优化中，完成后再开始辩论' : undefined}
+                  >{tr('btn.start')}</button>
                   <button className={C('dshe-start')} onClick={cancelIdle}>
                     {cancelArmed ? '再点一次放弃题目' : tr('btn.cancel')}
                   </button>

@@ -150,6 +150,13 @@ describe('canCloseDebatePanel', () => {
     expect(host).toContain('mirror(mirrorParent, session')
   })
 
+  it('disables Start while prompt refinement is in flight', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(jsx).toContain('if (refining) return')
+    const startBtn = jsx.slice(jsx.indexOf('onClick={() => { void start() }}'), jsx.indexOf("tr('btn.cancel')"))
+    expect(startBtn).toContain('disabled={refining}')
+  })
+
   it('keeps the bubble tooltip to status only, without version breakdown', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     expect(jsx).toContain('const miniTitle = [miniLabel, miniHoldKey ? tr(miniHoldKey) : null].filter(Boolean).join')
