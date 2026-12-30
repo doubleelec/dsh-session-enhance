@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
+import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -108,6 +108,27 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).not.toContain('? { left: miniPos.x, top: miniPos.y')
   })
 
+  it('anchors the default bubble above the composer, right-aligned inside its width', () => {
+    // composer: left=300, right=1000, top=700; bubble: 160x36; gap=8
+    const pos = anchorMiniToComposer({ left: 300, right: 1000, top: 700, bottom: 760, width: 700, height: 60 }, { width: 160, height: 36 }, 1280, 800)
+    expect(pos).toEqual({ x: 832, y: 656 })
+    expect(pos.y + 36).toBeLessThan(700)
+    expect(pos.x).toBeGreaterThanOrEqual(300)
+    expect(pos.x + 160).toBeLessThanOrEqual(1000)
+    // 窄输入框:整条贴输入框左内边,仍不越界
+    const narrow = anchorMiniToComposer({ left: 300, right: 420, top: 700, bottom: 760, width: 120, height: 60 }, { width: 160, height: 36 }, 1280, 800)
+    expect(narrow.x).toBe(308)
+    // 视口顶部空间不足:钳回可视区
+    const high = anchorMiniToComposer({ left: 300, right: 1000, top: 20, bottom: 80, width: 700, height: 60 }, { width: 160, height: 36 }, 1280, 800)
+    expect(high.y).toBe(0)
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    expect(jsx).toContain("document.querySelector<HTMLElement>('[data-composer-seat]')")
+    expect(jsx).toContain('anchorMiniToComposer(')
+    // 拖拽后的自定义坐标优先于默认锚点;拖拽仍会用 setMiniPos 持久化。
+    expect(jsx).toContain('const effectiveMiniPos = visibleMiniPos ?? composerAnchor')
+    expect(jsx).toContain('setMiniPos({ x: left, y: top })')
+  })
+
   it('reattaches to a running debate on mount and mirrors via resumed session', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const host = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
@@ -115,6 +136,7 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain('void follow(restoredActiveId)')
     expect(host).toContain("path: '/dsh-session-enhance/api/active'")
     expect(host).toContain('.resume!({ resumeSessionId: sid })')
+    expect(host).toContain('ss?.get?.(sid)')
     expect(host).toContain('mirror(mirrorParent, session')
   })
 

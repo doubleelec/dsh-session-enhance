@@ -145,6 +145,25 @@ export function clampMiniPos(pos: MiniPos | null, vw: number, vh: number, w: num
   return { x, y }
 }
 
+export interface RectLike { left: number; top: number; right: number; bottom: number; width?: number; height?: number }
+
+/**
+ * 气泡默认落点:会话输入框的右上方——纵向在输入框上方,横向右对齐且整条落在输入框宽度内。
+ * 仅当用户没有手动拖过(miniPos=null)时使用;若空间不足则钳回可视区。
+ */
+export function anchorMiniToComposer(
+  composer: RectLike,
+  bubble: { width: number; height: number },
+  vw: number,
+  vh: number,
+  gap = 8,
+): MiniPos {
+  const right = composer.right - gap
+  const left = Math.max(composer.left + gap, right - bubble.width)
+  const top = composer.top - bubble.height - gap
+  return clampMiniPos({ x: left, y: top }, vw, vh, bubble.width, bubble.height) ?? { x: left, y: top }
+}
+
 /**
  * ✕ / Esc 一律只表示"关闭面板"(不中断后台辩论),— 才是"收起为胶囊"。
  * 语义固定,不随状态改名;只有辩论已结束(done/failed/stopped)才允许点 ✕ / Esc 关闭:

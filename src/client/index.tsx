@@ -32,7 +32,7 @@ import {
   DIALOG_DEFAULT_H, DIALOG_DEFAULT_W,
   clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth,
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
-  loadMiniPos, saveMiniPos, clampMiniPos,
+  loadMiniPos, saveMiniPos, clampMiniPos, anchorMiniToComposer,
   canCloseDebatePanel,
 } from './dialogLayout'
 
@@ -495,6 +495,28 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [manualH, setManualH] = useState<number | null>(() => loadManualHeight())
   const [manualW, setManualW] = useState<number | null>(() => loadManualWidth())
   const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(() => loadMiniPos())
+  // 未手动拖拽时,气泡默认锚定会话输入框右上方;随输入框/视口变化实时重算。
+  const [composerAnchor, setComposerAnchor] = useState<{ x: number; y: number } | null>(null)
+  const miniRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!minimized) return
+    const update = (): void => {
+      const seat = document.querySelector<HTMLElement>('[data-composer-seat]')
+      const bubble = miniRef.current
+      if (seat === null || bubble === null) return
+      const c = seat.getBoundingClientRect()
+      const b = bubble.getBoundingClientRect()
+      if (c.width <= 0 || c.height <= 0 || b.width <= 0 || b.height <= 0) return
+      setComposerAnchor(anchorMiniToComposer(c, { width: b.width, height: b.height }, window.innerWidth, window.innerHeight))
+    }
+    update()
+    const seat = document.querySelector<HTMLElement>('[data-composer-seat]')
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    if (seat !== null) ro?.observe(seat)
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true) }
+  }, [minimized])
   const miniDragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number; moved: boolean } | null>(null)
   const miniMovedRef = useRef(false)
   useEffect(() => { saveMiniPos(miniPos) }, [miniPos])
@@ -869,7 +891,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         ? tr('ver.clientStale', { client: BUILD_VERSION, host: runningVersion })
         : null
 
-  // 最小化胶囊:只占右下角一条,轮询不停,点恢复回到完整窗口。
+  // 最小化胶囊:默认锚定输入框右上方,轮询不停,点恢复回到完整窗口。
   // 占位态(ADR-0027)也露半句:真跑验证第 2 步不用展开面板就能看"已起/未拉起"。
   if (minimized) {
     const ended = status === 'done' || status === 'failed' || status === 'stopped'
@@ -881,10 +903,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
     const vh = typeof window === 'undefined' ? 800 : window.innerHeight
     const visibleMiniPos = clampMiniPos(miniPos, vw, vh, 260, 44)
+    const effectiveMiniPos = visibleMiniPos ?? composerAnchor
     const onMiniPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
       const rect = e.currentTarget.getBoundingClientRect()
-      const left = visibleMiniPos ? visibleMiniPos.x : rect.left
-      const top = visibleMiniPos ? visibleMiniPos.y : rect.top
+      const left = effectiveMiniPos ? effectiveMiniPos.x : rect.left
+      const top = effectiveMiniPos ? effectiveMiniPos.y : rect.top
       miniMovedRef.current = false
       miniDragRef.current = { startX: e.clientX, startY: e.clientY, startLeft: left, startTop: top, moved: false }
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
@@ -911,11 +934,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       // position persisted by effect below
       try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
     }
-    const miniStyle: React.CSSProperties = visibleMiniPos
-      ? { left: visibleMiniPos.x, top: visibleMiniPos.y, right: 'auto', bottom: 'auto' }
+    const miniStyle: React.CSSProperties = effectiveMiniPos
+      ? { left: effectiveMiniPos.x, top: effectiveMiniPos.y, right: 'auto', bottom: 'auto' }
       : {}
     return (
-      <div className={C('dshe-mini')} style={miniStyle} title={miniTitle} aria-label={tr('btn.restore')}>
+      <div ref={miniRef} className={C('dshe-mini')} style={miniStyle} title={miniTitle} aria-label={tr('btn.restore')}>
         <button
           type="button"
           className={C('dshe-mini-main')}

@@ -1609,8 +1609,17 @@ export async function runHostDebate(
       session.parentSid = null
       session.mirrorToChat = false
       session.placeholderRaised = false
-      // 尝试恢复用户落盘会话来写对话区镜像(开题/每轮/结论):不唤醒模型、不占位 turn,用完即 dispose。
-      if (sid !== '' && typeof (agents as AgentsLike | undefined)?.resume === 'function') {
+      // 优先复用 sessions 表里已存在的活体会话(web 端持有写句柄时 resume 会撞"already owned");
+      // 找不到再尝试 resume 落盘会话来写镜像(开题/每轮/结论):不唤醒模型、不占位 turn,用完即 dispose。
+      const ss = get('sessions') as { get?: (id: string) => unknown } | undefined
+      const liveSession = sid !== '' ? ss?.get?.(sid) as ParentAgent['session'] | undefined : undefined
+      if (liveSession && typeof liveSession.append === 'function') {
+        resumedMirror = { agent: { session: liveSession } as ParentAgent, dispose: async () => {} }
+        mirrorParent = resumedMirror.agent
+        session.mirrorToChat = true
+        session.parentSid = sid
+        session.mirrorError = null
+      } else if (sid !== '' && typeof (agents as AgentsLike | undefined)?.resume === 'function') {
         try {
           const r = await (agents as AgentsLike).resume!({ resumeSessionId: sid })
           resumedMirror = { agent: r.agent as ParentAgent, dispose: r.dispose }
