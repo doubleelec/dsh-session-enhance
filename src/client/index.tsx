@@ -35,6 +35,7 @@ import {
   clampMiniPos, anchorMiniToComposer, MINI_POS_KEY,
   canCloseDebatePanel,
 } from './dialogLayout'
+import { loadDebateModelPrefs, saveDebateModelPrefs, indexOfModelOption, type DebateModelPrefs } from './modelPrefs'
 
 const C = (k: string): string => styles[k] ?? k
 
@@ -361,6 +362,14 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     error?: string
   } | null>(null)
   const [modelOptions, setModelOptions] = useState<Array<{ provider: string; model: string; label: string }>>([])
+  const [modelPrefs, setModelPrefs] = useState<DebateModelPrefs>(() => loadDebateModelPrefs())
+  const pickModel = (role: 'builder' | 'challenger' | 'synthesizer', idx: number): void => {
+    const opt = modelOptions[idx]
+    if (opt === undefined) return
+    const next: DebateModelPrefs = { ...modelPrefs, [role]: { provider: opt.provider, model: opt.model } }
+    setModelPrefs(next)
+    saveDebateModelPrefs(next)
+  }
   useEffect(() => {
     let alive = true
     void (async () => {
@@ -390,9 +399,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
             const free = opts.findIndex((x) => x.provider === 'local-proxy' && x.model === 'free-auto')
             const anyFree = free >= 0 ? free : opts.findIndex((x) => x.model === 'free-auto')
             const def = anyFree >= 0 ? anyFree : 0
-            setBuilder(def)
-            setChallenger(def)
-            setSynth(def)
+            const prefs = loadDebateModelPrefs()
+            setModelPrefs(prefs)
+            setBuilder(indexOfModelOption(opts, prefs.builder, def))
+            setChallenger(indexOfModelOption(opts, prefs.challenger, def))
+            setSynth(indexOfModelOption(opts, prefs.synthesizer, def))
           }
         }
       } catch (e) {
@@ -1050,19 +1061,19 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('builder.label')}</span>
-          <select value={builder} onChange={(e) => setBuilder(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+          <select value={builder} onChange={(e) => { const i = Number(e.target.value); setBuilder(i); pickModel('builder', i) }} disabled={status === 'running' || modelOptions.length === 0}>
             {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('challenger.label')}</span>
-          <select value={challenger} onChange={(e) => setChallenger(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+          <select value={challenger} onChange={(e) => { const i = Number(e.target.value); setChallenger(i); pickModel('challenger', i) }} disabled={status === 'running' || modelOptions.length === 0}>
             {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
         <div className={C('dshe-field')}>
           <span>{tr('synth.label')}</span>
-          <select value={synth} onChange={(e) => setSynth(Number(e.target.value))} disabled={status === 'running' || modelOptions.length === 0}>
+          <select value={synth} onChange={(e) => { const i = Number(e.target.value); setSynth(i); pickModel('synthesizer', i) }} disabled={status === 'running' || modelOptions.length === 0}>
             {modelOptions.map((m, i) => <option key={`${m.provider}/${m.model}-${i}`} value={i}>{m.label}</option>)}
           </select>
         </div>
