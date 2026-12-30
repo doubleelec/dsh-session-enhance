@@ -1511,6 +1511,30 @@ export function readParentEvents(parent: ParentAgent): { type: string; data?: un
   return []
 }
 
+/**
+ * 清理宿主持久化层遗留的"只有进程内占位 claim、没有真实写句柄"的写占用。
+ * 只在 tracker.writers.get(sid) === null(claimWrite 后未 adopt 任何 handle)时动手,
+ * 绝不触碰真正持有写句柄的活跃会话;这能解开 web 端 resume 卡住导致的
+ * `SessionAlreadyOwnedError`,让会话区镜像恢复写入。
+ */
+export function clearStaleWriteClaim(ctx: unknown, sid: string): boolean {
+  if (sid === '') return false
+  try {
+    const get = (ctx as { get?: (name: string) => unknown } | undefined)?.get
+    const sp = typeof get === 'function'
+      ? get.call(ctx, 'sessionPersistence') as {
+        tracker?: { writers?: Map<string, unknown>; releaseClaim?: (id: string) => void }
+      } | undefined
+      : undefined
+    const tracker = sp?.tracker
+    if (tracker?.writers?.get(sid) !== null || typeof tracker?.releaseClaim !== 'function') return false
+    tracker.releaseClaim(sid)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 标记失败并抛错(host 直驱用)。 */
 export function failSession(session: DebateSession, err: unknown, stage: 'framing' | 'dispute' | 'evidence' | 'convergence_check' | 'synth' | 'unknown' = 'unknown'): never {
   session.status = 'failed'
@@ -1620,19 +1644,31 @@ export async function runHostDebate(
         session.parentSid = sid
         session.mirrorError = null
       } else if (sid !== '' && typeof (agents as AgentsLike | undefined)?.resume === 'function') {
-        try {
-          const r = await (agents as AgentsLike).resume!({ resumeSessionId: sid })
-          resumedMirror = { agent: r.agent as ParentAgent, dispose: r.dispose }
-          mirrorParent = r.agent as ParentAgent
-          session.mirrorToChat = true
-          session.parentSid = sid
-          session.mirrorError = null
-        } catch (e) {
-          session.mirrorError = `会话区恢复失败:${e instanceof Error ? e.message : String(e)}；辩论仍在面板继续`
+        clearStaleWriteClaim(ctx, sid)
+        let resumeErr: unknown = null
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await (agents as AgentsLike).resume!({ resumeSessionId: sid })
+            resumedMirror = { agent: r.agent as ParentAgent, dispose: r.dispose }
+            mirrorParent = r.agent as ParentAgent
+            session.mirrorToChat = true
+            session.parentSid = sid
+            session.mirrorError = null
+            resumeErr = null
+            break
+          } catch (e) {
+            resumeErr = e
+            // 首次撞 already owned 时,可能刚好是 web 端卡住的裸 claim;清一次再试。
+            if (attempt === 0 && String(e).includes('already owned') && clearStaleWriteClaim(ctx, sid)) continue
+            break
+          }
+        }
+        if (resumeErr !== null) {
+          session.mirrorError = '当前会话正被宿主占用，本局仅面板记录'
         }
       } else {
         // mirrorError 常驻显示:否则面板只说"仅面板(自建 parent)",用户看不出会话区为什么没新增。
-        session.mirrorError = `未绑定发起会话(sid=${sid === '' ? '空' : '对不上'}),会话区不写入镜像/占位；请先在目标会话发一条消息或重新打开会话后再试`
+        session.mirrorError = '未绑定发起会话，本局仅面板记录'
       }
     }
     if (signal.aborted) throw new Error('aborted')
@@ -2932,7 +2968,9 @@ export default {
             const sessionLive = sid !== '' ? ss?.get?.(sid) !== undefined : false
             if (sid === '') return writeJson(res, { ok: true, live, liveSessions })
             const parent = agents.get(sid)
-            if (!parent?.session) return writeJson(res, { ok: true, live, resolved: false, sessionLive })
+            const sp = ctx.get('sessionPersistence') as { tracker?: { writers?: Map<string, unknown> } } | undefined
+            const claimOnly = sp?.tracker?.writers?.get(sid) === null
+            if (!parent?.session) return writeJson(res, { ok: true, live, resolved: false, sessionLive, claimOnly })
             const header = (parent.session.header ?? {}) as Record<string, unknown>
             let scopeTools: string[] | null = null
             let scopeError: string | null = null
