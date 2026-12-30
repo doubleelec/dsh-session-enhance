@@ -52,8 +52,8 @@ One row per test function in each `tests/<module>/test_invariants.py`. Placehold
 | `test_invariants.py::test_client_task_recommend_wired` | src/client TaskDialog recommends involved repos via task/recommend (ADR-0028/0029: no lead, no title field) | panel drops the recommend call, merge, entry draft gate, or reintroduces lead/title fields |
 | `test_invariants.py::test_client_task_snapshot_restore_wired` | src/client TaskDialog restores progress from per-session snapshot after refresh (ADR-0037: same session + same project, stale taskDir fail-loud with one-click rebuild) | panel loses snapshot read/write/clear, the same-session gate, the restored mark, or the stale-rebuild path |
 | `test_invariants.py::test_client_no_send_key_intercept` | src/client send key stays unwired (ADR-0025) | panel code touches `inputActions`/`actions` beyond `setDraft` |
-| `test_invariants.py::test_debate_pure_surface_exists` | src/debate pure modules keep entry points (S22) | an exported pure function disappears |
-| `test_invariants.py::test_debate_vitest_mirrors_exist` | src/debate every module keeps vitest mirror (S22) | a deliberation vitest file is missing |
+| `test_invariants.py::test_debate_pure_surface_exists` | src/debate pure modules keep entry points (S22, S34: methodology spec surface) | an exported pure function disappears |
+| `test_invariants.py::test_debate_vitest_mirrors_exist` | src/debate every module keeps vitest mirror (S22, S34: + methodology) | a deliberation vitest file is missing |
 | `test_invariants.py::test_task_pure_surface_exists` | src/cross_tasks pure modules keep entry points | an exported pure function disappears |
 | `test_invariants.py::test_task_vitest_mirrors_exist` | src/cross_tasks every module keeps vitest mirror | a cross_tasks vitest file is missing |
 | `tests/src/host/test_invariants.py::test_host_cage_lives_in_cage` | src/host cage symbols live in host/cage.ts (S27) | a cage symbol moves back into index.ts |
@@ -78,6 +78,11 @@ One row per file (each file's cases are the gate). Run: `npm run test:sandbox`.
 | `task-panel.test.ts` | 面板任务纯逻辑（slug 缩写/推荐合并/校验/偏好/快照归一，ADR-0029/0037） | slug 生成、推荐合并、偏好/快照读写或 normalize 坏掉 |
 | `task-recommend.test.ts` | 涉及仓推荐输出解析 + 写法宽容匹配（ADR-0028/0030） | 模型输出清洗（过滤/截断/抛错/归一）坏掉 |
 | `task-candidates.test.ts` | 候选仓自述来源优先级 + 截断（ADR-0030） | 分仓员拿不到仓自述或自述优先级错 |
+| `methodology.test.ts` | 通用决策五问领域无关性 + `MethodologySpec` 切换/`none` 基线/config 校验（ADR-0045/0046） | 方法论文案或规格注册/渲染漂移 |
+| `debate-replay.test.ts` | 回放评测基线（S33） | 黄金局回放或指标口径漂移 |
+| `subagentTimeout.test.ts` | 子 agent 超时归因 | 超时语义漂移 |
+| `writeClaim.test.ts` | 会话写句柄冲突后的恢复 | 并发写句柄争用处理回退 |
+| `modelPrefs.test.ts` | 模型偏好持久化 | 偏好读写丢失 |
 
 ## Maintenance rules
 
@@ -85,4 +90,3 @@ One row per file (each file's cases are the gate). Run: `npm run test:sandbox`.
 2. **Reference format:** `<file>.py::<function>` for bound rows (matches `test_ref`); `<file>.test.ts` for behavior rows.
 3. **Never delete a row to silence the guard.** If its test is gone, the rule it enforced is gone too — remove the rule explicitly (TOML entry + row together) or restore the test.
 4. **Use this table to audit coverage** before adding a new invariant: a rule whose red line has no row here (and no `test_ref`) is documentation-only, not governance.
-

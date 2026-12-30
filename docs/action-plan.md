@@ -1,6 +1,6 @@
 # dsh-session-enhance Action Plan
 
-> Resume point: Wave 7 - done (S28-S33 MVP) - blocked: none
+> Resume point: Wave 8 - done (S34 methodology spec) - blocked: none
 > S21 落定——`architecture.md` 正名为全工程唯一架构（双功能：辩论 §4.4a + 任务 §4.4b）；`debate-design.md` 收敛为辩论 v0.1 冻结草稿；CONTEXT 补多仓任务五词；README 重写双功能。
 > v0.14.0 全量更名（`dsh-debate` → `dsh-session-enhance`，不兼容旧路由/KV/报告路径）+ 去模型工具（人工操作插件，不再注册旧 `debate_*`/`task_*` 工具名）。
 > S20 落定：测试单目录 + 占位换活门 + 文档补齐，双绿 + ALL CLEAR。
@@ -22,6 +22,7 @@
 - **Wave 4 (Durability & verification)**: 结论落盘（ADR-0019）——整局记录进 KV 单元 `dsh_session_enhance`、启动恢复、结论文档写 `<工作区>/docs/session-enhance/`、镜像报路径、面板可观测；外加把"从不运行的测试套件"救回来（`npm run test:sandbox`）。退出条件：重启后旧 id 仍能取到结论，且回归有可重复的入口而不是一次性脚本。
 - **Wave 5 (Test merge & doc completion)**: 测试单目录 + 占位换活门 + 文档补齐（S20）——`test/` 并入 `tests/vitest/`，三占位换 10 活门 + 四红线落 TOML，architecture.md 补 4.1/4.2/4.6。退出条件：vitest + pytest 双绿，arch check ALL CLEAR。
 - **Wave 7 (Reliability & control plane)**: 通用辩论架构升级（ADR-0040~0042）。退出条件：结构化轮次合约落地且旧局可回放；停机门控阻断首轮/证据不足假收敛；synth 失败降级产物结构完整；回放评测基线可重复运行。
+- **Wave 8 (Methodology as a first-class spec)**: 方法论从 prompt 文本抽成可版本化、可切换的 `MethodologySpec`（ADR-0046 / spec `scripted-debate-architecture` 步骤 1-2）。退出条件：`munger-v1` 逐字等价、`none` 基线可经 `config.methodology` 选并随局落盘；L1/L2 不动。
 
 ## Serial constraints
 
@@ -101,3 +102,4 @@ pm run test:sandbox,含新增 task 22 + 增强 label 1)+ tsc/build 绿 + pytest 
 | S31 | stage 管线解耦 + synthesizer repair/结构化降级（ADR-0042） | done (2026-12-20) | synthesizer repair+structured fallback+null-safe 边界；共享stage契约深抽留后续重构 |
 | S32 | 错误分级与可观测：retriable/degradable/fatal + stage/error_code/attempt 落盘与 UI 动作 | done (2026-12-20) | classifyDebateError + errorRecord 持久化/报告/state 暴露；UI动作渲染可后续细化 |
 | S33 | 回放评测基线：黄金集 + 指标（收敛轮次/未决关闭率/引用命中率/幻觉指针率/可执行率） | done (2026-12-20) | replay baseline vitest（selection+convergence）+ 全量门禁（vitest 311 / arch ALL CLEAR） |
+| S34 | 方法论规格一等公民（ADR-0046）：`MethodologySpec` + `METHODOLOGIES`(`none`/`munger-v1`) + `resolveMethodology`；四个 prompt builder 末位可选注入；`DebateConfig.methodology` 校验/落盘 + 6 个 step 入口接线；去重 challenger 块；DEBATE-01 红线与文档/索引同步 | done (2026-12-30) | vitest 354 passed + tsc/build 绿 + arch ALL CLEAR + pytest 绿 |

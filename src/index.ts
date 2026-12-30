@@ -27,6 +27,7 @@ export { DEBATER_TOOL_ALLOW, SYNTH_TOOL_ALLOW, toolAllowFor, resolveToolAllow, v
 import { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 export { SUBAGENT_DELEGATION_CONTEXT, RESIDENT_TURN_ATTEMPTS, readResidentEvents, heartbeatOf, extractHandoffConclusion, epochStopReason, epochStopDetail, createResidentPair, isRetriableTurnError, driveResidentTurn, driveResidentTurnWithMeta } from './host/resident'
 import { DEFAULT_CONFIG, normalizeAnswer, isContinuationHint, isHoldControlText, needsQuestionRefinement, buildQuestionRefinePrompt, validateRefinedQuestion, SETTLED_DEFS_MAX, isOneSidedAccept, isTopicLoop, classifyQuestion, extractSessionContext, buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt, buildSynthesizerRepairPrompt, isSynthesisUsable, buildStructuredSynthesisFallback, renderTranscriptForSynthesizer, toDebateRound, roundConverged, convergedAtCap, isSaturated, pendingStalled, slimHandoff, formatPendingFocus, sectionText, missingSections, parseAnswer, parseGaps, gapAge, extractDecisionSummary, buildFallbackSummary, DECISION_SECTION, isMirrorNoise, settledItemsOf, evaluateStopDecision, evaluateStopGates, computeDebateStage, classifyDebateError } from './debate/debate'
+import { isMethodologyId, resolveMethodology } from './debate/methodology'
 export { isTopicLoop }
 export { renderTranscriptForSynthesizer, answerShapeOf, answerSpecOf } from './debate/debate'
 import { BUILD_VERSION, assessVersions, type VersionFacts } from './version'
@@ -954,6 +955,9 @@ export function normalizeConfig(body: Record<string, unknown>): { config: Debate
   // 钳制要留痕:用户填 30,面板不能一边显示 30 一边跑 20(线上实测:填 20 静默跑 10)。
   const maxRounds = Math.min(MAX_ROUNDS_CAP, floored)
   const note = floored > MAX_ROUNDS_CAP ? `轮数 ${floored} 已按上限 ${MAX_ROUNDS_CAP} 钳制(超 20 轮未收敛多半真谈不拢)` : undefined
+  if (body.methodology !== undefined && !isMethodologyId(body.methodology)) {
+    return { error: `unsupported-methodology: ${String(body.methodology)}` }
+  }
   // 裁判已从 interface 移除(ADR-0002:默认关且无实现,留着就是死配置);面板也不传。
   // targetCwd:评审别家工程时填(空=沿用发起会话 cwd);建单即校验存在性,fail fast。
   const targetCwd = typeof body.targetCwd === 'string' ? body.targetCwd.trim() : ''
@@ -962,6 +966,7 @@ export function normalizeConfig(body: Record<string, unknown>): { config: Debate
     challenger: route(body.challenger, DEFAULT_CONFIG.challenger),
     synthesizer: route(body.synthesizer, DEFAULT_CONFIG.synthesizer),
     maxRounds,
+    methodology: isMethodologyId(body.methodology) ? body.methodology : DEFAULT_CONFIG.methodology,
     ...(note !== undefined ? { note } : {}),
     ...(targetCwd !== '' ? { targetCwd } : {}),
   }
@@ -2221,13 +2226,14 @@ export async function stepOpen(
   live?: StepLive,
 ): Promise<{ builderOpen: string; challengerOpen: string }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   const lensObjs = lensObjsOf(session)
   const ctxText = auto.context ?? ''
   live?.onStart?.('builder')
   live?.onStart?.('challenger')
   const runOne = async (role: 'builder' | 'challenger', route: { provider: string; model: string }): Promise<string> => {
-    const text = await askSubagent(subagents, parent, session.id, role, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText), route, signal)
+    const text = await askSubagent(subagents, parent, session.id, role, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText, methodology), route, signal)
     pushEntry(session, role, 0, text)
     live?.onSide?.(role, text)
     return text
@@ -2264,6 +2270,7 @@ export async function stepOpenResident(
   live?: StepLive,
 ): Promise<{ builderOpen: string; challengerOpen: string }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   const lensObjs = lensObjsOf(session)
   const ctxText = auto.context ?? ''
@@ -2274,7 +2281,7 @@ export async function stepOpenResident(
     // 与 stepOpen 同形:双方互盲,都用建构开题 prompt 铺首轮(挑战者的钢人化从第 1 轮开始)。
     // 流发布:结论以 transcript 为准,streaming 只是实时预览;双方都落盘后统一清,
     // 避免先跑完的那方出现"流已清、文未落"的空窗(开题并行,正式文本要等两边都出才落)。
-    const text = await driveResidentTurn(agent, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText), role, signal,
+    const text = await driveResidentTurn(agent, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText, methodology), role, signal,
       (p) => { session.streaming[role] = { round: 0, kind: p.kind, text: p.text } })
     pushEntry(session, role, 0, text)
     live?.onSide?.(role, text)
@@ -2315,6 +2322,7 @@ export async function stepRoundResident(
   live?: StepLive,
 ): Promise<{ round: number; builderOut: string; challengerOut: string; builderRelayChars: number }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   const next = session.round + 1
   if (next > cfg.maxRounds) throw new Error(`rounds-exhausted: maxRounds=${cfg.maxRounds}`)
@@ -2330,7 +2338,7 @@ export async function stepRoundResident(
   // v4 焦点账本:上一轮挑战者的未决清单原样带进本轮,只谈这些。
   const focus = focusBlockOf(session)
   live?.onStart?.('builder')
-  const bRes = await driveResidentTurnWithMeta(pair.builder, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
+  const bRes = await driveResidentTurnWithMeta(pair.builder, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus, methodology), 'builder', signal,
     (p) => { session.streaming.builder = { round: next, kind: p.kind, text: p.text } })
   const bOut = bRes.text
   delete session.streaming.builder
@@ -2338,7 +2346,7 @@ export async function stepRoundResident(
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
   // 同轮内仍传对方全文:挑战者必须能逐条引用原文(否则钢人化复述无从谈起)。
-  const cRes = await driveResidentTurnWithMeta(pair.challenger, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
+  const cRes = await driveResidentTurnWithMeta(pair.challenger, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus, methodology), 'challenger', signal,
     (p) => { session.streaming.challenger = { round: next, kind: p.kind, text: p.text } })
   const cOut = cRes.text
   delete session.streaming.challenger
@@ -2361,18 +2369,19 @@ export async function stepOpenSingle(
   live?: StepLive,
 ): Promise<{ builderOpen: string; challengerOpen: string }> {
   const auto = requireAuto(session)
+  const methodology = resolveMethodology(session.config.methodology)
   const lensObjs = lensObjsOf(session)
   const ctxText = auto.context ?? ''
   const agent = line.agent
   live?.onStart?.('builder')
-  const builderOpen = await driveResidentTurn(agent, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText), 'builder', signal,
+  const builderOpen = await driveResidentTurn(agent, buildBuilderPrompt(auto.question, lensObjs, auto.questionType, ctxText, methodology), 'builder', signal,
     (p) => { session.streaming.builder = { round: 0, kind: p.kind, text: p.text } })
   delete session.streaming.builder
   pushEntry(session, 'builder', 0, builderOpen)
   live?.onSide?.('builder', builderOpen)
   live?.onStart?.('challenger')
   // 无互盲:挑战开题直接用地建构原文(同轮全文,逐条反驳有据可依)。
-  const challengerOpen = await driveResidentTurn(agent, buildChallengerPrompt(auto.question, builderOpen, '', 0, session.config.maxRounds, ctxText, ''), 'challenger', signal,
+  const challengerOpen = await driveResidentTurn(agent, buildChallengerPrompt(auto.question, builderOpen, '', 0, session.config.maxRounds, ctxText, '', methodology), 'challenger', signal,
     (p) => { session.streaming.challenger = { round: 0, kind: p.kind, text: p.text } })
   delete session.streaming.challenger
   pushEntry(session, 'challenger', 0, challengerOpen)
@@ -2394,6 +2403,7 @@ export async function stepRoundSingle(
   live?: StepLive,
 ): Promise<{ round: number; builderOut: string; challengerOut: string; builderRelayChars: number }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   const next = session.round + 1
   if (next > cfg.maxRounds) throw new Error(`rounds-exhausted: maxRounds=${cfg.maxRounds}`)
@@ -2408,14 +2418,14 @@ export async function stepRoundSingle(
   const focus = focusBlockOf(session)
   const agent = line.agent
   live?.onStart?.('builder')
-  const bRes = await driveResidentTurnWithMeta(agent, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), 'builder', signal,
+  const bRes = await driveResidentTurnWithMeta(agent, buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus, methodology), 'builder', signal,
     (p) => { session.streaming.builder = { round: next, kind: p.kind, text: p.text } })
   const bOut = bRes.text
   delete session.streaming.builder
   pushEntry(session, 'builder', next, bOut)
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
-  const cRes = await driveResidentTurnWithMeta(agent, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), 'challenger', signal,
+  const cRes = await driveResidentTurnWithMeta(agent, buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus, methodology), 'challenger', signal,
     (p) => { session.streaming.challenger = { round: next, kind: p.kind, text: p.text } })
   const cOut = cRes.text
   delete session.streaming.challenger
@@ -2468,6 +2478,7 @@ export async function stepRound(
   live?: StepLive,
 ): Promise<{ round: number; builderOut: string; challengerOut: string; builderRelayChars: number }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   const next = session.round + 1
   if (next > cfg.maxRounds) throw new Error(`rounds-exhausted: maxRounds=${cfg.maxRounds}`)
@@ -2483,12 +2494,12 @@ export async function stepRound(
   // v4 焦点账本:上一轮挑战者的未决清单原样带进本轮,只谈这些。
   const focus = focusBlockOf(session)
   live?.onStart?.('builder')
-  const bRes = await askSubagentWithRepair(subagents, parent, session.id, 'builder', buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus), cfg.builder, signal)
+  const bRes = await askSubagentWithRepair(subagents, parent, session.id, 'builder', buildBuilderRoundPrompt(auto.question, builderPrev, next, cfg.maxRounds, ctxText, focus, methodology), cfg.builder, signal)
   const bOut = bRes.text
   pushEntry(session, 'builder', next, bOut)
   live?.onSide?.('builder', bOut)
   live?.onStart?.('challenger')
-  const cRes = await askSubagentWithRepair(subagents, parent, session.id, 'challenger', buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus), cfg.challenger, signal)
+  const cRes = await askSubagentWithRepair(subagents, parent, session.id, 'challenger', buildChallengerPrompt(auto.question, bOut, '', next, cfg.maxRounds, ctxText, focus, methodology), cfg.challenger, signal)
   const cOut = cRes.text
   pushEntry(session, 'challenger', next, cOut)
   live?.onSide?.('challenger', cOut)
@@ -2509,9 +2520,10 @@ export async function stepSynthesize(
   live?: StepLive,
 ): Promise<{ mapText: string; map: DebateMap | null }> {
   const cfg = session.config
+  const methodology = resolveMethodology(cfg.methodology)
   const auto = requireAuto(session)
   live?.onStart?.('synthesizer')
-  const prompt = buildSynthesizerPrompt(auto.question, renderTranscriptForSynthesizer(session.transcript), auto.questionType)
+  const prompt = buildSynthesizerPrompt(auto.question, renderTranscriptForSynthesizer(session.transcript), auto.questionType, methodology)
   let mapText = await askSubagent(subagents, parent, session.id, 'synthesizer', prompt, cfg.synthesizer, signal)
   if (!isSynthesisUsable(mapText)) {
     try {

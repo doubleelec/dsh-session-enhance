@@ -32,9 +32,17 @@ def test_debate_pure_surface_exists():
     persist = _read(PURE / "persist.ts")
     for symbol in ("toRecord", "fromRecord", "renderReport", "STORAGE_UNIT"):
         assert symbol in persist, f"src/debate/persist.ts missing: {symbol}"
+    methodology = _read(PURE / "methodology.ts")
+    for decl in (
+        "export interface MethodologySpec",
+        "export const METHODOLOGIES",
+        "export function isMethodologyId",
+        "export function resolveMethodology",
+    ):
+        assert decl in methodology, f"src/debate/methodology.ts missing: {decl}"
 
 
 def test_debate_vitest_mirrors_exist():
     """Every deliberation pure module has a vitest behavior file."""
-    for name in ("debate", "persist"):
+    for name in ("debate", "persist", "methodology"):
         assert (VITEST / f"{name}.test.ts").is_file(), f"missing {name}.test.ts"

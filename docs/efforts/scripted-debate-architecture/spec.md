@@ -1,6 +1,6 @@
 # Spec: 剧本化辩论的架构分层与可评估化
 
-Status: draft
+Status: in progress (step 1-2 done, ADR-0046)
 Date: 2026-12-30
 Related: ADR-0001/0002/0003, ADR-0014/0016, ADR-0040~0045, `docs/architecture-debate.md`
 
@@ -20,7 +20,7 @@ ADR-0045 之后，建构/挑战/制图三个 prompt 里都注入了「通用决�
 |---|---|---|---|
 | L1 流程骨架 | 建单、三角色、轮次上限、停机门、镜像、落盘、超时兜底 | 固定（不变量，单测锁死） | 已稳定 |
 | L2 协议层 | 三段结构、agree/answer/pending、结构化控制、审计指针 | 固定（ADR-0040/0016） | 已稳定 |
-| L3 方法论层 | 提问议程、决策五问、主矛盾排序、学科示例 | **可插拔、可版本化** | 硬编码在 `src/debate/debate.ts` / `methodology.ts` 的 prompt 字符串里 |
+| L3 方法论层 | 提问议程、决策五问、主矛盾排序、学科示例 | **可插拔、可版本化** | `MethodologySpec` 已落地（`none` / `munger-v1`，ADR-0046）；议程驱动待做 |
 | L4 领域视角层 | 按题型的 lens 模板与学科示例 | 可扩充 | `src/debate/lenses.ts` |
 | L5 质量评估层 | 方法论遵从度与论证质量的机器可观测信号 | 只观测不 gate | 仅文本，无结构化指标 |
 
@@ -28,7 +28,7 @@ ADR-0045 之后，建构/挑战/制图三个 prompt 里都注入了「通用决�
 
 ### 1. Methodology Spec 成为一等公民
 
-把 L3 从字符串提升为显式规格（如 `src/debate/methodology.ts` 导出 `MethodologySpec`：id、version、sections、agendaPolicy、complianceHooks），并由 `session.config.methodology` 记录本次使用的版本；构建 prompt 时按 spec 渲染，而不是在三个 builder 里各自拼接同一套文字。
+把 L3 从字符串提升为显式规格（`src/debate/methodology.ts` 导出 `MethodologySpec`：id、version、baseline/challenge/synth 三个钩子），并由 `session.config.methodology` 记录本次使用的版本；构建 prompt 时按 spec 渲染，而不是在三个 builder 里各自拼接同一套文字。**已落地（S34/ADR-0046）**。
 
 - 可切换：`none`（自由辩论对照基线）、`munger-v1`（当前五问清单）、`agenda-v1`（主变量议程驱动）。
 - 可回放：日志/报告里能看出本局用了哪版方法论，便于跨版本评估。
@@ -57,8 +57,8 @@ ADR-0045 之后，建构/挑战/制图三个 prompt 里都注入了「通用决�
 
 ## 迁移步骤
 
-1. 抽 `MethodologySpec` 与渲染器，保持当前 `munger-v1` 的 prompt 输出等价（纯重构，无行为变化，回归测试锁死）。
-2. 加 `methodology` 配置项与 `none` 基线，先让对照实验可行。
+1. [x] 抽 `MethodologySpec` 与渲染器，保持当前 `munger-v1` 的 prompt 输出等价（纯重构，无行为变化，回归测试锁死）。
+2. [x] 加 `methodology` 配置项与 `none` 基线，先让对照实验可行。
 3. 议程数据结构与 `agenda-v1` 实验实现：R0 生成 agenda、逐轮推进、累加账本、制图汇总。
 4. 接观测指标与离线评估脚本；用真实辩题跑对照，按证据决定 `munger-v1` 是否保留、是否 promotion 为默认。
 5. 根据实验结果再决定是否更新 ADR-0045 或新开 ADR 固化议程驱动架构。

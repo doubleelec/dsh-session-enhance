@@ -5,6 +5,27 @@
 import type { QuestionType } from './lenses'
 
 /**
+ * 方法论规格一等公民(ADR-0046):把"怎么辩论"从写死的 prompt 文本里抽出来,
+ * 让 L1/L2 的回合计分与协议完全不动,只按 config.methodology 切换 L3 骨架。
+ * 缺省 munger-v1 保持现行行为;none 是同题对照用的无骨架基线。
+ */
+export type MethodologyId = 'none' | 'munger-v1'
+
+export interface MethodologySpec {
+  readonly id: MethodologyId
+  readonly version: string
+  readonly label: string
+  /** 建构者开题/交锋轮附加骨架;空串 = 不注入。 */
+  baseline(questionType: QuestionType): string
+  /** 挑战者附加检查清单;空串 = 不注入。 */
+  challenge(): string
+  /** 制图员附加核对要求;空串 = 不注入。 */
+  synth(): string
+}
+
+export const DEFAULT_METHODOLOGY_ID: MethodologyId = 'munger-v1'
+
+/**
  * 按题型列举的学科/原理「示例」,不是必选科目,也不要求逐项照抄。
  * 物理/化学等基础学科以可迁移的原理形态出现(守恒、阈值、反馈、反应条件等),
  * 便于任何领域的辩题借用,而不把具体学科名硬套到不相干的题目上。
@@ -52,3 +73,33 @@ export const MUNGER_SYNTH_BLOCK = [
   `「缺口」里列出五问中仍未补齐的同口径数据(尤其核心效果行)或失败模式,「分歧」里注明是事实口径不同还是价值排序不同;`,
   `若核心效果/代价/风险任一行缺失,决策摘要必须写明结论因此受限到什么程度,不许把缺数据的维度当作已比较过。`,
 ].join('\n')
+
+export const METHODOLOGIES: Record<MethodologyId, MethodologySpec> = {
+  none: {
+    id: 'none',
+    version: '0',
+    label: '无通用骨架(基线对照)',
+    baseline: () => '',
+    challenge: () => '',
+    synth: () => '',
+  },
+  'munger-v1': {
+    id: 'munger-v1',
+    version: '1',
+    label: '通用决策五问',
+    baseline: mungerBaselineBlock,
+    challenge: () => MUNGER_CHALLENGE_BLOCK,
+    synth: () => MUNGER_SYNTH_BLOCK,
+  },
+}
+
+export function isMethodologyId(v: unknown): v is MethodologyId {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(METHODOLOGIES, v)
+}
+
+/** 老记录缺 config.methodology 时回落到 munger-v1(与重构前逐字一致)。 */
+export function resolveMethodology(id?: unknown): MethodologySpec {
+  return isMethodologyId(id) ? METHODOLOGIES[id] : METHODOLOGIES[DEFAULT_METHODOLOGY_ID]
+}
+
+

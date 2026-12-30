@@ -148,6 +148,10 @@ flowchart TD
 ```
 
 - **Elements**:
+  - `src/debate/methodology.ts`（L3 方法论规格，ADR-0046）：`MethodologySpec`、
+    `METHODOLOGIES`（`none` / `munger-v1`）、`isMethodologyId`、`resolveMethodology`、
+    通用决策五问块（ADR-0045）；四个 prompt builder 按 `config.methodology` 渲染，
+    缺省 `munger-v1` 与重构前逐字等价。
   - `src/debate/debate.ts`（协议层，与载体无关）：`classifyQuestion`（关键词启发式定
     `selection` / `review` / `tradeoff` / `causal`）、`extractSessionContext`（4000 字截断进辩手，
     不进制图）、三段式 prompt（`buildBuilderPrompt` / `buildBuilderRoundPrompt` /

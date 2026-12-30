@@ -7,7 +7,7 @@
  */
 import type { LensTemplate, QuestionType } from './lenses'
 import { defaultLensIds } from './lenses'
-import { mungerBaselineBlock, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from './methodology'
+import { DEFAULT_METHODOLOGY_ID, resolveMethodology, type MethodologyId, type MethodologySpec } from './methodology'
 
 /** 断言类型:事实 / 推理 / 价值判断(ADR-0005)。 */
 export type ClaimKind = 'fact' | 'reasoning' | 'value'
@@ -1353,6 +1353,8 @@ export interface DebateConfig {
   synthesizer: { provider: string; model: string }
   /** 最大交锋轮数,默认 5,钳制上限见 host 的 MAX_ROUNDS_CAP。 */
   maxRounds: number
+  /** 方法论规格 id(缺省 munger-v1;none=不注入通用骨架,供同题对照)。 */
+  methodology?: MethodologyId
   /**
    * 建单时的钳制留痕(如实收 "30" 按上限 20 跑,静默丢配置比报错更糟)。
    * 没被钳就不设,调用方用 undefined 区分"用户原意"与"被钳过"。
@@ -1406,6 +1408,7 @@ export const DEFAULT_CONFIG = {
   challenger: { provider: 'local-proxy', model: 'free-auto' },
   synthesizer: { provider: 'local-proxy', model: 'free-auto' },
   maxRounds: 5,
+  methodology: DEFAULT_METHODOLOGY_ID as MethodologyId,
 }
 
 /**
@@ -1532,10 +1535,17 @@ export interface DebateMap {
   gaps: Array<{ missing: string; howToFill: string }>
 }
 
-export function buildBuilderPrompt(question: string, lenses: LensTemplate[], questionType: QuestionType, context = ''): string {
+export function buildBuilderPrompt(
+  question: string,
+  lenses: LensTemplate[],
+  questionType: QuestionType,
+  context = '',
+  methodology: MethodologySpec = resolveMethodology(),
+): string {
   const answerSpec = answerSpecOf(questionType)
   const lensList = lenses.map((l) => `- ${l.name}: ${l.description}`).join('\n')
   const ctxBlock = context.trim() !== '' ? `\n背景(前面会话已定,须遵守:已排除的不再铺,已验证的不再争,术语沿用,已决边界不重开):\n${context.trim()}\n` : ''
+  const baseline = methodology.baseline(questionType)
   return [
     `你是建构者(builder)。任务:为下面的开放性论证题把答案空间铺满,不许提前收敛到单一结论。`,
     `边界:你是被辩论链路调用的子 agent,首要产出是文本论证。但你手里的文件读取/检索/shell/网络工具该用就用:凡是能外部检验的事实,优先用工具查证再写,查不到才标缺失。`,
@@ -1544,7 +1554,7 @@ export function buildBuilderPrompt(question: string, lenses: LensTemplate[], que
     `问题: ${question}`,
     ctxBlock,
     `题型: ${questionType}`,
-    mungerBaselineBlock(questionType),
+    ...(baseline !== '' ? [baseline] : []),
     `你负责的视角(lens):`,
     `${lensList}`,
     ``,
@@ -1584,11 +1594,14 @@ export function buildBuilderRoundPrompt(
   maxRounds: number,
   context = '',
   focus = '',
+  methodology: MethodologySpec = resolveMethodology(),
 ): string {
   const ctxBlock = context.trim() !== '' ? `\n背景(前面会话已定:已验证的不再争,术语沿用,已决边界不重开):\n${context.trim()}\n` : ''
   const focusBlock = focus.trim() !== '' ? `\n${focus.trim()}\n` : ''
   // 交锋轮签名没有题型参数:现场分类,不扩散签名(两处 host 调用点都不用动)。
-  const answerSpec = answerSpecOf(classifyQuestion(question).questionType)
+  const qType = classifyQuestion(question).questionType
+  const answerSpec = answerSpecOf(qType)
+  const baseline = methodology.baseline(qType)
   return [
     `你是建构者(builder)。这是第 ${round}/${maxRounds} 轮交锋——挑战者刚给了你上一轮的挑战,你要回应它。`,
     `边界:你是被辩论链路调用的子 agent,首要产出是文本论证。但你手里的文件读取/检索/网络工具该用就用:守不住的事实断言要用工具查证后再守,查不到就承认并改成缺失。`,
@@ -1597,7 +1610,7 @@ export function buildBuilderRoundPrompt(
     `问题: ${question}`,
     ctxBlock,
     focusBlock,
-    mungerBaselineBlock(classifyQuestion(question).questionType),
+    ...(baseline !== '' ? [baseline] : []),
     `挑战者本轮输出:`,
     `${challengerOutput}`,
     ``,
@@ -1627,15 +1640,17 @@ export function buildChallengerPrompt(
   maxRounds: number,
   context = '',
   focus = '',
+  methodology: MethodologySpec = resolveMethodology(),
 ): string {
   const ctxBlock = context.trim() !== '' ? `\n背景(前面会话已定:已验证的不再挑战,已决边界不重开;挑战须引用对方本场原文):\n${context.trim()}\n` : ''
   const focusBlock = focus.trim() !== '' ? `\n${focus.trim()}\n` : ''
   // 交锋轮签名没有题型参数:现场分类,不扩散签名(两处 host 调用点都不用动)。
   const answerSpec = answerSpecOf(classifyQuestion(question).questionType)
+  const challenge = methodology.challenge()
   return [
     `你是挑战者(challenger)。任务:打穿建构者的对照,专找四类洞:`,
     `1) 没覆盖的维度 2) 没覆盖的场景(常态/峰值/异常/增长) 3) 没证据的断言 4) 自相矛盾的推理。`,
-    MUNGER_CHALLENGE_BLOCK,
+    ...(challenge !== '' ? [challenge] : []),
     `边界:你是被辩论链路调用的子 agent,首要产出是文本论证。但你手里的文件读取/检索/shell/网络工具该用就用:挑战对方的事实断言时,优先用工具查证,用查到的原文打脸;查不到才标缺失。`,
     `找文件预算:用 glob/grep 找目标文件最多试 3 次,找不到就标"缺失(文件不在工作区)"然后基于对方原文继续挑战,不许无限翻目录。`,
     ``,
@@ -1644,7 +1659,6 @@ export function buildChallengerPrompt(
     focusBlock,
     `当前第 ${round}/${maxRounds} 轮。`,
     history !== '' ? `此前历史摘要:\n${history}\n` : ``,
-    MUNGER_CHALLENGE_BLOCK,
     `建构者上一轮输出:\n${builderOutput}`,
     ``,
     `要求:`,
@@ -1670,7 +1684,13 @@ export function buildChallengerPrompt(
 export const DECISION_SECTION = '决策摘要'
 
 /** 组装制图员 prompt:只读实录,不参辩(ADR-0002/0006)。 */
-export function buildSynthesizerPrompt(question: string, transcript: string, questionType: QuestionType = 'selection'): string {
+export function buildSynthesizerPrompt(
+  question: string,
+  transcript: string,
+  questionType: QuestionType = 'selection',
+  methodology: MethodologySpec = resolveMethodology(),
+): string {
+  const synth = methodology.synth()
   return [
     `你是制图员(synthesizer)。你没有参与前面的辩论,现在只读实录输出成果地图。`,
     `美德是忠实:不添油加醋,不磨平分歧,分歧如实保留。`,
@@ -1691,7 +1711,7 @@ export function buildSynthesizerPrompt(question: string, transcript: string, que
     `   必须一句话说清内容("subagent 没有 workspace 参数,只能只读编排、写操作串行")——编号可留,但内容不能省。`,
     `3. 下一步必须可执行:每条写清查什么(哪份文档哪一节)/跑什么(哪条命令)/找谁确认(哪个仓的 owner),`,
     `   缺一不可;不许写"试点跑任务记耗时"这种没头没尾的话。`,
-    MUNGER_SYNTH_BLOCK,
+    ...(synth !== '' ? [synth] : []),
     `用下面五小段,每段短行,不要用表格:`,
     `- 结论:只答原问题,不谈过程——按题型形状写(见下),第一句必须能独立回答"用户下一步怎么办";不许以"本表只排…/k≤3…/辩了几轮…"这类过程限定开头。`,
     `- 收敛状况:单独一行。写清双方是否接受同一答案(收敛/单方接受/未收敛);这是战况汇报,和上面的结论各写各的,不许合并成一句。`,
