@@ -167,12 +167,12 @@ describe('canCloseDebatePanel', () => {
     expect(stopFn).not.toContain('props.onClose()')
   })
 
-  it('expands the result panel when polling reaches a terminal state', () => {
+  it('keeps the result bubble when polling reaches a terminal state', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const poll = jsx.slice(jsx.indexOf('const poll = useCallback'), jsx.indexOf('版本对账取数'))
     expect(poll).toContain("s.status === 'done' || s.status === 'failed' || s.status === 'stopped'")
-    expect(poll).toContain('setMinimized(false)')
-    expect(poll).not.toContain('setMinimized(true)')
+    expect(poll).toContain('setMinimized(true)')
+    expect(poll).not.toContain('setMinimized(false)')
   })
 
   it('labels the idle state clearly as not started', () => {
