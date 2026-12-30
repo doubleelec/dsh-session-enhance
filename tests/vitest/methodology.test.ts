@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DISCIPLINE_SUGGESTIONS, mungerBaselineBlock, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from '../../src/debate/methodology'
+import { BASIC_SCIENCE_EXAMPLES, DISCIPLINE_EXAMPLES, mungerBaselineBlock, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from '../../src/debate/methodology'
 import { buildBuilderPrompt, buildBuilderRoundPrompt, buildChallengerPrompt, buildSynthesizerPrompt } from '../../src/debate/debate'
 
 describe('domain-agnostic decision baseline', () => {
@@ -12,8 +12,11 @@ describe('domain-agnostic decision baseline', () => {
     expect(block).toContain('不同口径不许混比')
     expect(block).toContain('修订、收回或改判')
     expect(block).not.toContain('改选另一候选')
-    expect(block).toContain(DISCIPLINE_SUGGESTIONS.selection)
-    expect(block).not.toContain(DISCIPLINE_SUGGESTIONS.causal)
+    expect(block).toContain('示例')
+    expect(block).toContain(DISCIPLINE_EXAMPLES.selection)
+    expect(block).not.toContain(DISCIPLINE_EXAMPLES.causal)
+    expect(block).toContain(BASIC_SCIENCE_EXAMPLES)
+    expect(block).toContain('物理/化学/生物')
     for (const jargon of ['ETF', '基金', '管理费', '最大回撤', '夏普']) {
       expect(block).not.toContain(jargon)
     }
@@ -27,6 +30,7 @@ describe('domain-agnostic decision baseline', () => {
     expect(challenger).toContain(MUNGER_CHALLENGE_BLOCK)
     expect(challenger).toContain('一到两件事')
     expect(challenger).toContain('修订/收回结论')
+    expect(challenger).toContain('示例非硬性科目')
     expect(buildSynthesizerPrompt('要不要上 K8s?', 'x', 'selection')).toContain(MUNGER_SYNTH_BLOCK)
   })
 })
