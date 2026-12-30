@@ -1975,7 +1975,8 @@ export async function runHostDebate(
       let synthParent = parent
       try {
         if (agents && (!synthParent || !synthParent.id || agents.get(synthParent.id as string) !== synthParent)) {
-          const full = await createFullParent(ctx, agents, `se-parent-${session.id}-synth`, session.config.synthesizer, signal, session.config.targetCwd)
+          const synthSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+          const full = await createFullParent(ctx, agents, `se-parent-${session.id}-synth`, session.config.synthesizer, synthSignal, session.config.targetCwd)
           synthParent = full.agent
           synthParentDispose = full.dispose
         }

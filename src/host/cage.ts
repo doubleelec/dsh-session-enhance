@@ -123,13 +123,14 @@ export async function askSubagent(
   prompt: string,
   route: { provider: string; model: string },
   signal: AbortSignal,
+  stepTimeoutMs = STEP_TIMEOUT_MS,
 ): Promise<string> {
-  const text = await askSubagentOnce(subagents, parent, sessionId, role, prompt, route, signal)
+  const text = await askSubagentOnce(subagents, parent, sessionId, role, prompt, route, signal, stepTimeoutMs)
   if (role === 'synthesizer') return text
   const parsed = parseRoundControl(text, role, 0)
   if (!needsControlRepair(parsed)) return text
   try {
-    const repaired = await askSubagentOnce(subagents, parent, sessionId, role, buildControlRepairPrompt(text, parsed.meta.errors), route, signal)
+    const repaired = await askSubagentOnce(subagents, parent, sessionId, role, buildControlRepairPrompt(text, parsed.meta.errors), route, signal, stepTimeoutMs)
     return repaired
   } catch {
     return text
@@ -173,21 +174,25 @@ async function askSubagentOnce(
   prompt: string,
   route: { provider: string; model: string },
   signal: AbortSignal,
+  stepTimeoutMs = STEP_TIMEOUT_MS,
 ): Promise<string> {
   const timeout = new AbortController()
   let timeoutFired = false
   const timer = setTimeout(() => {
     timeoutFired = true
-    timeout.abort(new Error(`subagent-${role}:timeout(${STEP_TIMEOUT_MS / 60000}min)`))
-  }, STEP_TIMEOUT_MS)
+    timeout.abort(new Error(`subagent-${role}:timeout(${stepTimeoutMs / 60000}min)`))
+  }, stepTimeoutMs)
   const onAbort = (): void => timeout.abort(signal.reason)
   if (signal.aborted) onAbort()
   else signal.addEventListener('abort', onAbort, { once: true })
+  const timeoutMessage = (): string => `subagent-${role}:timeout(${stepTimeoutMs / 60000}min,写超时,已中止)`
   try {
     // one-shot 经 startActivation 起(宿主 seam 已从 start 换成具名 provider + delivery):
     // 请求体不再接受 toolFilter(只认 cwd/agentPreset/prompt/parent/signal/agentOptions/…).白名单笼
     // 只挂常驻 setup 那条线(one-shot 无挂载点,见 ADR-0022);这里是满血直调,不假装有笼。
-    const run = await subagents.startActivation({
+    // startActivation 本身可能无视 signal 挂死(等 spawn 槽位/连接),必须在我们这层
+    // 用 Promise.race 兜住,否则 6min 的 abort 永远等不到,制图阶段永久停在"写地图中"。
+    const activation = subagents.startActivation({
       provider: 'spawn',
       label: `se-${sessionId}-${role}`,
       parent,
@@ -196,6 +201,22 @@ async function askSubagentOnce(
       agentOptions: { provider: route.provider, model: route.model },
       delivery: 'caller',
     })
+    let run: Awaited<typeof activation>
+    try {
+      run = await Promise.race([
+        activation,
+        new Promise<never>((_, reject) => {
+          timeout.signal.addEventListener('abort', () => reject(timeout.signal.reason), { once: true })
+          if (timeout.signal.aborted) reject(timeout.signal.reason)
+        }),
+      ])
+    } catch (e) {
+      // 迟到的 activation 若最终返回,顺手 dispose,别泄漏子进程。
+      void activation.then((r) => { void r.dispose().catch(() => {}) }, () => {})
+      if (signal.aborted) throw new Error('aborted')
+      if (timeoutFired) throw new Error(timeoutMessage())
+      throw e instanceof Error ? e : new Error(String(e))
+    }
     try {
       let result: { output: TextContentBlock[]; stopReason: string }
       try {
@@ -203,13 +224,13 @@ async function askSubagentOnce(
       } catch (e) {
         // 基础设施fault(result Promise 本身 reject):外层停了归 stopped,超时归超时。
         if (signal.aborted) throw new Error('aborted')
-        if (timeoutFired) throw new Error(`subagent-${role}:timeout(${STEP_TIMEOUT_MS / 60000}min,写超时,已中止)`)
+        if (timeoutFired) throw new Error(timeoutMessage())
         throw e instanceof Error ? e : new Error(String(e))
       }
       if (result.stopReason === 'completed') return textOf(result.output)
       // stopReason 非 completed:先分清是谁杀的,再实报(之前一律报 aborted,超时原因被吞)。
       if (signal.aborted) throw new Error('aborted')
-      if (timeoutFired) throw new Error(`subagent-${role}:timeout(${STEP_TIMEOUT_MS / 60000}min,写超时,已中止)`)
+      if (timeoutFired) throw new Error(timeoutMessage())
       throw new Error(`subagent-${role}:${result.stopReason}`)
     } finally {
       await run.dispose()
