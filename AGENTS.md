@@ -17,6 +17,7 @@ Two remotes: `github` (git@github.com:doubleelec/dsh-session-enhance.git, public
 ## Repo-specific notes
 
 - 3080: verify on a dedicated 309x test profile first, then ship via `scripts/setup.ps1` (preflight gate mandatory/fail-closed). `-PreflightOnly` runs only the gate.
+- Test profile derivation: shared session-root isolation and patch `id` rule are in [../AGENTS.md](../AGENTS.md) (`session-persistence-jsonl` must be overridden by `id`, verified via `dsh --profile <p> --dump-config`); restart the test host after backend deliveries so `/api/version` `stale=false` before validating.
 - If host/runtime behavior changed and 3080 needs restart, notify the user for manual `dsh web` restart.
 
 ## Python / pytest

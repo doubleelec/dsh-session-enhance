@@ -515,7 +515,9 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   useEffect(() => {
     if (!minimized) return
     const update = (): void => {
-      const seat = document.querySelector<HTMLElement>('[data-composer-seat]')
+      // 锚到真正的输入框卡片,不是整条 composerSeat(它含两侧留白,气泡会被推到最右边)。
+      const seat = document.querySelector<HTMLElement>('[data-composer-card]')
+        ?? document.querySelector<HTMLElement>('[data-composer-seat]')
       const bubble = miniRef.current
       if (seat === null || bubble === null) return
       const c = seat.getBoundingClientRect()
@@ -524,7 +526,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       setComposerAnchor(anchorMiniToComposer(c, { width: b.width, height: b.height }, window.innerWidth, window.innerHeight))
     }
     update()
-    const seat = document.querySelector<HTMLElement>('[data-composer-seat]')
+    const seat = document.querySelector<HTMLElement>('[data-composer-card]')
+      ?? document.querySelector<HTMLElement>('[data-composer-seat]')
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     if (seat !== null) ro?.observe(seat)
     window.addEventListener('resize', update)

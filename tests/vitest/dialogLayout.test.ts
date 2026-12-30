@@ -127,7 +127,7 @@ describe('canCloseDebatePanel', () => {
     expect(phone.x + 180).toBeLessThanOrEqual(380)
     expect(phone.y).toBe(656)
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
-    expect(jsx).toContain("document.querySelector<HTMLElement>('[data-composer-seat]')")
+    expect(jsx).toContain("document.querySelector<HTMLElement>('[data-composer-card]')")
     expect(jsx).toContain('anchorMiniToComposer(')
     // 拖拽后的自定义坐标只在本会话内存生效,关闭/换设备后不记忆(无 localStorage 读写)。
     expect(jsx).toContain('const effectiveMiniPos = visibleMiniPos ?? composerAnchor')
