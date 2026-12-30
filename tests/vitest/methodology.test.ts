@@ -10,6 +10,8 @@ describe('domain-agnostic decision baseline', () => {
     }
     expect(block).toContain('一到两件')
     expect(block).toContain('不同口径不许混比')
+    expect(block).toContain('收益与盈利能力:缺失')
+    expect(block).toContain('不许拿持仓描述冒充收益')
     expect(block).toContain('叠加、放大或相互抵消')
     expect(block).not.toContain('适用边界')
     expect(block).not.toContain('改选另一候选')
