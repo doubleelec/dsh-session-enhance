@@ -32,7 +32,7 @@ import {
   DIALOG_DEFAULT_H, DIALOG_DEFAULT_W,
   clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth,
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
-  loadMiniPos, saveMiniPos, clampMiniPos, anchorMiniToComposer,
+  clampMiniPos, anchorMiniToComposer, MINI_POS_KEY,
   canCloseDebatePanel,
 } from './dialogLayout'
 
@@ -494,7 +494,9 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 手动尺寸:localStorage 持久化,双击拉手恢复默认。
   const [manualH, setManualH] = useState<number | null>(() => loadManualHeight())
   const [manualW, setManualW] = useState<number | null>(() => loadManualWidth())
-  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(() => loadMiniPos())
+  // 拖动位置只在本次面板打开期间有效,不写 localStorage:辩论结束关闭/换设备后一律回到默认锚点。
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => { try { window.localStorage?.removeItem(MINI_POS_KEY) } catch { /* ignore */ } }, [])
   // 未手动拖拽时,气泡默认锚定会话输入框右上方;随输入框/视口变化实时重算。
   const [composerAnchor, setComposerAnchor] = useState<{ x: number; y: number } | null>(null)
   const miniRef = useRef<HTMLDivElement | null>(null)
@@ -519,14 +521,17 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   }, [minimized])
   const miniDragRef = useRef<{ startX: number; startY: number; startLeft: number; startTop: number; moved: boolean } | null>(null)
   const miniMovedRef = useRef(false)
-  useEffect(() => { saveMiniPos(miniPos) }, [miniPos])
-  // 窗口缩小后把持久化的胶囊坐标钳回可视区(并回写 localStorage),避免下次打开仍在屏外。
+  // 窗口缩小/换窄屏后,把本次拖动坐标钳回可视区;超出太多则放弃拖动坐标回到输入框锚点。
   useEffect(() => {
     const onResize = (): void => {
       setMiniPos((p) => {
-        const c = clampMiniPos(p, window.innerWidth, window.innerHeight, 260, 44)
-        if (c === null || (p !== null && c.x === p.x && c.y === p.y)) return p
-        return c
+        if (p === null) return null
+        const vw = window.innerWidth
+        const vh = window.innerHeight
+        const w = Math.min(260, vw - 16)
+        const c = clampMiniPos(p, vw, vh, w, 44)
+        // 窄屏放不下原拖动位置时回默认锚点,避免气泡贴边遮住输入框。
+        return c !== null && c.x === p.x && c.y === p.y ? p : null
       })
     }
     window.addEventListener('resize', onResize)
@@ -902,7 +907,9 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     // 视口缩小/缩放后旧的 localStorage 坐标可能落在屏幕外,渲染时钳回可视区(气泡不再"找不到")。
     const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
     const vh = typeof window === 'undefined' ? 800 : window.innerHeight
-    const visibleMiniPos = clampMiniPos(miniPos, vw, vh, 260, 44)
+    const visibleMiniPos = miniPos !== null
+      ? clampMiniPos(miniPos, vw, vh, Math.min(260, vw - 16), 44)
+      : null
     const effectiveMiniPos = visibleMiniPos ?? composerAnchor
     const onMiniPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
       const rect = e.currentTarget.getBoundingClientRect()

@@ -103,7 +103,7 @@ describe('canCloseDebatePanel', () => {
 
   it('clamps the minimized bubble into the viewport on render and on resize', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
-    expect(jsx).toContain('const visibleMiniPos = clampMiniPos(miniPos, vw, vh, 260, 44)')
+    expect(jsx).toContain('const visibleMiniPos = miniPos !== null')
     expect(jsx).toContain('window.addEventListener(\'resize\', onResize)')
     expect(jsx).not.toContain('? { left: miniPos.x, top: miniPos.y')
   })
@@ -121,12 +121,22 @@ describe('canCloseDebatePanel', () => {
     // 视口顶部空间不足:钳回可视区
     const high = anchorMiniToComposer({ left: 300, right: 1000, top: 20, bottom: 80, width: 700, height: 60 }, { width: 160, height: 36 }, 1280, 800)
     expect(high.y).toBe(0)
+    // 手机窄屏:气泡仍在可视区内、右对齐于输入框之内
+    const phone = anchorMiniToComposer({ left: 12, right: 380, top: 700, bottom: 780, width: 368, height: 80 }, { width: 180, height: 36 }, 392, 844)
+    expect(phone.x).toBeGreaterThanOrEqual(12)
+    expect(phone.x + 180).toBeLessThanOrEqual(380)
+    expect(phone.y).toBe(656)
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     expect(jsx).toContain("document.querySelector<HTMLElement>('[data-composer-seat]')")
     expect(jsx).toContain('anchorMiniToComposer(')
-    // 拖拽后的自定义坐标优先于默认锚点;拖拽仍会用 setMiniPos 持久化。
+    // 拖拽后的自定义坐标只在本会话内存生效,关闭/换设备后不记忆(无 localStorage 读写)。
     expect(jsx).toContain('const effectiveMiniPos = visibleMiniPos ?? composerAnchor')
     expect(jsx).toContain('setMiniPos({ x: left, y: top })')
+    expect(jsx).not.toContain('loadMiniPos(')
+    expect(jsx).not.toContain('saveMiniPos(')
+    expect(jsx).toContain('removeItem(MINI_POS_KEY)')
+    // 窄屏放不下旧拖动坐标时放弃自定义位置,回默认锚点。
+    expect(jsx).toContain('return c !== null && c.x === p.x && c.y === p.y ? p : null')
   })
 
   it('reattaches to a running debate on mount and mirrors via resumed session', () => {
