@@ -9,6 +9,9 @@ describe('domain-agnostic decision baseline', () => {
       expect(block).toContain(marker)
     }
     expect(block).toContain('一到两件')
+    expect(block).toContain('主矛盾排序')
+    expect(block).toContain('本局后续轮次')
+    expect(block).toContain('逐轮累加')
     expect(block).toContain('不同口径不许混比')
     expect(block).toContain('核心效果')
     expect(block).toContain('指标由题目决定')
@@ -33,6 +36,7 @@ describe('domain-agnostic decision baseline', () => {
     const challenger = buildChallengerPrompt('要不要上 K8s?', 'x', '', 1, 3)
     expect(challenger).toContain(MUNGER_CHALLENGE_BLOCK)
     expect(challenger).toContain('一到两件事')
+    expect(challenger).toContain('回避了主矛盾')
     expect(challenger).toContain('叠加/抵消关系')
     expect(challenger).toContain('示例非硬性科目')
     expect(buildSynthesizerPrompt('要不要上 K8s?', 'x', 'selection')).toContain(MUNGER_SYNTH_BLOCK)
