@@ -7,6 +7,7 @@
  */
 import type { LensTemplate, QuestionType } from './lenses'
 import { defaultLensIds } from './lenses'
+import { MUNGER_BASELINE_BLOCK, MUNGER_CHALLENGE_BLOCK, MUNGER_SYNTH_BLOCK } from './methodology'
 
 /** 断言类型:事实 / 推理 / 价值判断(ADR-0005)。 */
 export type ClaimKind = 'fact' | 'reasoning' | 'value'
@@ -1543,6 +1544,7 @@ export function buildBuilderPrompt(question: string, lenses: LensTemplate[], que
     `问题: ${question}`,
     ctxBlock,
     `题型: ${questionType}`,
+    MUNGER_BASELINE_BLOCK,
     `你负责的视角(lens):`,
     `${lensList}`,
     ``,
@@ -1595,6 +1597,7 @@ export function buildBuilderRoundPrompt(
     `问题: ${question}`,
     ctxBlock,
     focusBlock,
+    MUNGER_BASELINE_BLOCK,
     `挑战者本轮输出:`,
     `${challengerOutput}`,
     ``,
@@ -1632,6 +1635,7 @@ export function buildChallengerPrompt(
   return [
     `你是挑战者(challenger)。任务:打穿建构者的对照,专找四类洞:`,
     `1) 没覆盖的维度 2) 没覆盖的场景(常态/峰值/异常/增长) 3) 没证据的断言 4) 自相矛盾的推理。`,
+    MUNGER_CHALLENGE_BLOCK,
     `边界:你是被辩论链路调用的子 agent,首要产出是文本论证。但你手里的文件读取/检索/shell/网络工具该用就用:挑战对方的事实断言时,优先用工具查证,用查到的原文打脸;查不到才标缺失。`,
     `找文件预算:用 glob/grep 找目标文件最多试 3 次,找不到就标"缺失(文件不在工作区)"然后基于对方原文继续挑战,不许无限翻目录。`,
     ``,
@@ -1640,6 +1644,7 @@ export function buildChallengerPrompt(
     focusBlock,
     `当前第 ${round}/${maxRounds} 轮。`,
     history !== '' ? `此前历史摘要:\n${history}\n` : ``,
+    MUNGER_CHALLENGE_BLOCK,
     `建构者上一轮输出:\n${builderOutput}`,
     ``,
     `要求:`,
@@ -1686,6 +1691,7 @@ export function buildSynthesizerPrompt(question: string, transcript: string, que
     `   必须一句话说清内容("subagent 没有 workspace 参数,只能只读编排、写操作串行")——编号可留,但内容不能省。`,
     `3. 下一步必须可执行:每条写清查什么(哪份文档哪一节)/跑什么(哪条命令)/找谁确认(哪个仓的 owner),`,
     `   缺一不可;不许写"试点跑任务记耗时"这种没头没尾的话。`,
+    MUNGER_SYNTH_BLOCK,
     `用下面五小段,每段短行,不要用表格:`,
     `- 结论:只答原问题,不谈过程——按题型形状写(见下),第一句必须能独立回答"用户下一步怎么办";不许以"本表只排…/k≤3…/辩了几轮…"这类过程限定开头。`,
     `- 收敛状况:单独一行。写清双方是否接受同一答案(收敛/单方接受/未收敛);这是战况汇报,和上面的结论各写各的,不许合并成一句。`,
