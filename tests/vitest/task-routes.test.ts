@@ -90,9 +90,9 @@ function makeCtx(recommendText?: string, persist?: { flush: () => Promise<void> 
       if (name === 'sessionPersistence') return persist
       return undefined
     },
-    webServer: { register(r: never): void { routes.push(r as never) } },
+    webServer: { register(r: never): () => void { routes.push(r as never); return () => { const i = routes.indexOf(r as never); if (i >= 0) routes.splice(i, 1) } } },
     logger: { info(): void {}, warn(): void {} },
-    effect(): () => void { return () => {} },
+    effect(fn: () => unknown): void { fn() },
   }
   return { ctx: ctx as never, routes, created, attached, prompts }
 }

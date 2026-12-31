@@ -3624,8 +3624,23 @@ export default {
         },
       },
     ]
-    // 真实 webServer.register 只接受单个 route(数组会被静默塞进前缀表导致路由失效,见 explorer 经验)
-    for (const route of routes) ctx.webServer.register(route)
+    // 真实 webServer.register 只接受单个 route(数组会被静默塞进前缀表导致路由失效,见 explorer 经验)。
+    // WebServer 是共享服务,不随插件 fiber 销毁:disposer 必须绑定在 ctx.effect 上。
+    // 否则关闭插件(HMR enabled=false)后路由残留,再次启用第一条即撞
+    // `webserver: duplicate exact route "/dsh-session-enhance/api/start"`(ADR-0048)。
+    // 参照 @doubleelec/dsh-file-pop 的写法:中途失败也回滚已注册的路由,不留半套。
+    ctx.effect(() => {
+      const disposers: Array<() => void> = []
+      try {
+        for (const route of routes) disposers.push(ctx.webServer.register(route))
+      } catch (error) {
+        for (const dispose of disposers) dispose()
+        throw error
+      }
+      return () => {
+        for (const dispose of disposers) dispose()
+      }
+    })
 
     // 唯一阻塞式 hold 工具(ADR-0027 前台占位,S28 修订例外):模型在占位 turn 内调它
     // 即挂起 = 运行态(蓝字 + 停止按钮);execute 内 await 辩论 settlement,不做论证。

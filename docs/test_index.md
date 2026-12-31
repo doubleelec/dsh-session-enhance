@@ -79,6 +79,7 @@ One row per file (each file's cases are the gate). Run: `npm run test:sandbox`.
 | `task-recommend.test.ts` | 涉及仓推荐输出解析 + 写法宽容匹配（ADR-0028/0030） | 模型输出清洗（过滤/截断/抛错/归一）坏掉 |
 | `task-candidates.test.ts` | 候选仓自述来源优先级 + 截断（ADR-0030） | 分仓员拿不到仓自述或自述优先级错 |
 | `methodology.test.ts` | 通用决策五问领域无关性 + `MethodologySpec` 切换/`none` 基线/config 校验（ADR-0045/0046） | 方法论文案或规格注册/渲染漂移 |
+| `route-lifecycle.test.ts` | 共享 `WebServer` 路由随插件 fiber 启停清理 + 中途失败回滚（ADR-0048） | 关闭/再启用撞 duplicate exact route 或残留半套路由 |
 | `debate-replay.test.ts` | 回放评测基线（S33） | 黄金局回放或指标口径漂移 |
 | `subagentTimeout.test.ts` | 子 agent 超时归因 | 超时语义漂移 |
 | `writeClaim.test.ts` | 会话写句柄冲突后的恢复 | 并发写句柄争用处理回退 |
