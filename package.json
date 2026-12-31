@@ -40,7 +40,8 @@
     "scripts",
     "README.md",
     "LICENSE",
-    "manifest.json"
+    "manifest.json",
+    "assets"
   ],
   "dsh": {
     "bundle": {
