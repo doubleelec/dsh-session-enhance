@@ -9,9 +9,11 @@
  * 解法分两层:
  * 1. `BUILD_VERSION` 由**构建期**从 package.json 内联进两个 bundle,所以每个运行时
  *    报出的都是"我自己这份代码被构建时的版本",而不是磁盘上现在的版本。
- * 2. `assessVersions` 拿三份事实对账:本进程实际版本 / 磁盘待生效版本 / bundle mtime
- *    与进程启动时间的先后。由此显示的版本号永远等于**真正在跑的那个版本**,
- *    并在磁盘更新时明确要求重启宿主。
+ * 2. `assessVersions` 按 DSH 官方口径只比对**本进程实际版本**与**磁盘已装版本**
+ *    (`dsh.plugin.json`),与平台 `restart-required` /「Takes effect after a restart」
+ *    一致:版本号一致就是健康态(全新安装/同版本重装都不算异常);版本号不同才提示
+ *    重启后生效。早期用于本地开发的 bundle mtime 启发式已撤除——npm/pnpm 在另一台
+ *    机器解包时文件时间可能晚于宿主启动,会把全新安装误报成"需重启宿主"。
  */
 import pkg from '../package.json'
 
@@ -22,7 +24,7 @@ import pkg from '../package.json'
  */
 export const BUILD_VERSION: string = pkg.version
 
-/** 版本对账输入(由 host 收集:内联常量 + 磁盘探针 + 进程启动时刻)。 */
+/** 版本对账输入(由 host 收集:内联常量 + 磁盘探针 + 进程启动时刻;mtime 仅作审计信息)。 */
 export interface VersionFacts {
   /** 本进程内联的版本(实际在跑的 host 代码)。 */
   running: string
@@ -45,32 +47,17 @@ export interface VersionVerdict {
 /**
  * 判定"在跑的代码是否落后于磁盘代码"。
  *
- * 两条独立证据,取或:
- * - **mtime 晚于进程启动**:那次构建发生在进程启动之后,本进程不可能包含其改动。
- *   即使忘了 bump 版本号也查得出来(这条是版本号之外的安全网)。
- * - **版本号不一致**:磁盘 manifest 与内联版本不同,说明磁盘换过版本。
- *
- * 只看版本号会漏掉"改了代码忘了 bump";只看 mtime 会漏掉"文件被换回旧版本"。
+ * 只以版本号为准(与 DSH 官方 `restart-required` 语义一致):磁盘已装版本与本进程
+ * 内联版本不同才说明装了新版本而宿主尚未重启。全新安装、同版本重装、解包时间晚于
+ * 宿主启动都不构成 stale。忘 bump 版本由构建/发布门禁
+ * (`vitest version.test.ts` + `scripts/setup.ps1` 内联版本对账)拦截,不再用 mtime 猜。
  */
 export function assessVersions(f: VersionFacts): VersionVerdict {
-  const rebuiltAfterStart = f.bundleMtimeMs !== null && f.bundleMtimeMs > f.startedAtMs
   const versionDiffers = f.disk !== null && f.disk.trim() !== '' && f.disk !== f.running
-  if (rebuiltAfterStart && versionDiffers) {
-    return {
-      stale: true,
-      reason: `磁盘代码已是 v${f.disk},本进程仍在跑 v${f.running}:bundle 在启动后被重新构建过,需重启宿主才会生效。`,
-    }
-  }
-  if (rebuiltAfterStart) {
-    return {
-      stale: true,
-      reason: `bundle 在本进程启动后被重新构建过(版本号仍是 v${f.running},可能没 bump),本进程跑的是构建前的代码,需重启宿主。`,
-    }
-  }
   if (versionDiffers) {
     return {
       stale: true,
-      reason: `磁盘代码是 v${f.disk},本进程跑的是 v${f.running},需重启宿主才会生效。`,
+      reason: `已安装 v${f.disk},本进程仍在跑 v${f.running}:重启宿主(或完全退出并重新打开 Desktop)后生效。`,
     }
   }
   return { stale: false, reason: null }

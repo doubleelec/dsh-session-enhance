@@ -25,24 +25,22 @@ describe('version truth', () => {
     expect(v.reason).toContain('重启')
   })
 
-  it('bundle 启动后重建但忘了 bump 版本 → 仍判 stale(版本号之外的安全网)', () => {
+  it('同版本全新安装/重装,即使文件时间晚于宿主启动 → 不误报 stale', () => {
     const v = assessVersions({ running: '0.4.0', disk: '0.4.0', bundleMtimeMs: START + 1000, startedAtMs: START })
-    expect(v.stale).toBe(true)
-    expect(v.reason).toContain('bump')
-    expect(v.reason).toContain('构建前')
+    expect(v).toEqual({ stale: false, reason: null })
   })
 
-  it('两边证据同时成立时优先报"磁盘已是新版本"(信息更具体)', () => {
+  it('版本不一致且 mtime 更晚 → stale,按官方重启口径提示', () => {
     const v = assessVersions({ running: '0.3.0', disk: '0.4.0', bundleMtimeMs: START + 1000, startedAtMs: START })
     expect(v.stale).toBe(true)
     expect(v.reason).toContain('v0.4.0')
-    expect(v.reason).toContain('启动后被重新构建')
+    expect(v.reason).toContain('v0.3.0')
+    expect(v.reason).toContain('重启')
   })
 
-  it('磁盘读不到(只有 running 可信)→ 不误报 stale,但也不能掩盖 mtime 证据', () => {
+  it('磁盘读不到(只有 running 可信)→ 不误报 stale', () => {
     expect(assessVersions({ running: '0.4.0', disk: null, bundleMtimeMs: null, startedAtMs: START }).stale).toBe(false)
-    // mtime 仍可独立定案。
-    expect(assessVersions({ running: '0.4.0', disk: null, bundleMtimeMs: START + 1, startedAtMs: START }).stale).toBe(true)
+    expect(assessVersions({ running: '0.4.0', disk: null, bundleMtimeMs: START + 1, startedAtMs: START }).stale).toBe(false)
   })
 
   it('空字符串版本号不参与比较(避免读到坏 manifest 就报 stale)', () => {

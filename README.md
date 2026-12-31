@@ -62,7 +62,7 @@ dsh plugin --profile web add -w @doubleelec/dsh-session-enhance@latest
 
 ## Version
 
-Current version **v0.15.3** — deliberation-only presentation; methodology is a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
+Current version **v0.15.4** — deliberation-only presentation; version check aligned with DSH's official running-vs-installed restart semantics (no false stale on fresh installs); methodology is a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
 
 ## Development
 
