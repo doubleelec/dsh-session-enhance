@@ -10,7 +10,7 @@
 [![Last commit](https://img.shields.io/github/last-commit/doubleelec/dsh-session-enhance)](https://github.com/doubleelec/dsh-session-enhance)
 
 > **Turn an open-ended question into a structured argument map.** Session Enhance adds a deliberation panel to the DeepSeek Harness Web UI: a composer `⚔ 辩论` button opens a dialog, and a host-driven **builder / challenger / synthesizer** pipeline runs in the background — mutual-blind open, serial rounds with a pending-items focus ledger, and a final five-piece map plus a decision summary that lands in the chat and on disk.
-> Cross-repo task orchestration (scan → build → launch → report/collect) is retained in-tree but **frozen as of v0.14.4 (ADR-0038)**: the entry is disabled, code and tests stay for possible revival.
+> Deliberation is the only user-facing function. (Legacy cross-repo task modules remain in-tree as frozen code with no entry; see ADR-0038.)
 
 ## Why Session Enhance
 
@@ -62,7 +62,7 @@ dsh plugin --profile web add -w @doubleelec/dsh-session-enhance@latest
 
 ## Version
 
-Current version **v0.15.2** — methodology extracted as a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
+Current version **v0.15.3** — deliberation-only presentation; methodology is a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
 
 ## Development
 
@@ -113,7 +113,6 @@ Focused on the read path (turning an open-ended question into a decision-ready a
 - `rounds[].methodologyAudit` as an observed, non-gating metric (spec §3.3)
 - `agenda-v1`: agenda-driven rounds with a session-level answered/pending ledger
 - Structured round contract deeper extraction; client-side polish
-- Cross-repo task revival (ADR-0038 keeps it frozen)
 
 ## License
 
