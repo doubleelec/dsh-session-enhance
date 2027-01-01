@@ -2644,6 +2644,9 @@ export default {
             restored: false,
           }
           session.flush = () => schedulePersist(ctx, session)
+          // 气泡会话归属:建单就把发起会话记下(哪怕后续 sid 对不上、降级为自建 parent,
+          // 气泡也只属于它,不会飘到别的会话)。客户端据此做会话域过滤与结束态清理/替换。
+          session.parentSid = typeof body.sid === 'string' && body.sid.trim() !== '' ? body.sid.trim() : null
           // targetCwd 存在性 fail fast:用户填错路径不等开题才挂,建单即报。
           // fs 探针用动态 import(宿主 node 直跑;vitest 下 import 失败则跳过校验,覆盖逻辑由单测保证)。
           if (parsed.config.targetCwd) {
@@ -2675,12 +2678,16 @@ export default {
       {
         kind: 'exact',
         path: '/dsh-session-enhance/api/active',
-        handler: async (_req, res) => {
+        handler: async (req: DebateHttpRequest, res) => {
           // 面板刷新/重开后自动找回仍在跑的辩论,避免"辩论中对话框和气泡不见"。
+          // 按 sid 过滤:辩论是会话域的,在别的会话里不能把本会话的辩论面板自动弹回来。
+          const body = await readJsonBody(req)
+          const sid = typeof body.sid === 'string' ? body.sid.trim() : ''
           const active = [...sessions.values()]
             .filter((s) => s.status === 'running')
+            .filter((s) => sid === '' || s.parentSid === sid)
             .sort((a, b) => b.createdAt - a.createdAt)[0]
-          return writeJson(res, { ok: true, id: active?.id ?? null, progress: active?.progress ?? null })
+          return writeJson(res, { ok: true, id: active?.id ?? null, parentSid: active?.parentSid ?? null, progress: active?.progress ?? null })
         },
       },
       {
@@ -2833,13 +2840,18 @@ export default {
       {
         kind: 'exact',
         path: '/dsh-session-enhance/api/history',
-        handler: async (_req, res) => {
+        handler: async (req, res) => {
           // 历史局一览(含磁盘恢复的):id 能被面板重新打开,unknown-id 不再是终点。
+          // 辩论是会话域的:带 sid 时只列该发起会话的历史局,避免从别的会话点到不属于它的辩论。
+          const body = await readJsonBody(req)
+          const sid = typeof body.sid === 'string' ? body.sid.trim() : ''
           const list = [...sessions.values()]
+            .filter((s) => sid === '' || s.parentSid === sid)
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, 50)
             .map((s) => ({
               id: s.id,
+              parentSid: s.parentSid,
               question: s.config.auto?.question ?? '',
               status: s.status,
               round: s.round,

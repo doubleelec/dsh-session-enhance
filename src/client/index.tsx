@@ -34,6 +34,7 @@ import {
   loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth,
   clampMiniPos, anchorMiniToComposer, MINI_POS_KEY,
   canCloseDebatePanel,
+  getDebateOwnerSid, setDebateOwnerSid, clearDebateOwnerSid, isDebateOwner,
 } from './dialogLayout'
 import { loadDebateModelPrefs, saveDebateModelPrefs, indexOfModelOption, type DebateModelPrefs } from './modelPrefs'
 
@@ -240,11 +241,13 @@ interface StateResp {
   restored?: boolean
 }
 
-let openPanel: (() => void) | null = null
+let openPanel: ((sid: string) => void) | null = null
 const openListeners = new Set<(v: boolean) => void>()
-let panelOpen = false
+// 面板开关不再是全局布尔:辩论是会话域的,归属见 dialogLayout.ownerSid。
 const subscribeOpen = (fn: (v: boolean) => void): (() => void) => { openListeners.add(fn); return () => { openListeners.delete(fn) } }
-const setPanelOpen = (v: boolean): void => { panelOpen = v; openListeners.forEach((fn) => fn(v)) }
+const notifyOpen = (): void => { const on = getDebateOwnerSid() !== ''; openListeners.forEach((fn) => fn(on)) }
+const setPanelOpen = (sid: string): void => { setDebateOwnerSid(sid); notifyOpen() }
+const closePanel = (sid?: string): void => { clearDebateOwnerSid(sid); notifyOpen() }
 // 多仓任务面板(ADR-0025):与辩论面板同为 shell.overlay 对话框,独立开关。
 // 原生发送键不可拦截(inputActions 全仓只有 setDraft),任务启动必须走面板显式按钮。
 let openTaskPanel: (() => void) | null = null
@@ -258,6 +261,10 @@ let prefillSid = ''
 let prefillTaskDesc = ''
 // 当前会话 id(input.right 是 session scope,标准 props 自带 sessionId,入口每次渲染更新)。
 let currentSid = ''
+/** 读取输入桥最近一次看到的会话 id(供 DebateRoot 等常驻组件做会话域回落)。 */
+function activeSid(): string {
+  return currentSid
+}
 interface InputActs { setDraft(d: string): void; submit(): void }
 
 // 建单成功后清空输入框的回调(InputEntry 注册,DebateDialog 建单成功后调用)。
@@ -348,7 +355,7 @@ const measureFullscreen = (): { top: number; left: number; width: number; height
   }
 }
 
-function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) => unknown }): React.ReactNode {
+function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) => unknown; ownerSid: string }): React.ReactNode {
   const tr = useTr()
   const [builder, setBuilder] = useState(0)
   const [challenger, setChallenger] = useState(2)
@@ -416,6 +423,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 轮数输入存字符串:空串就是空串,backspace 删得掉;提交时再转数字(空/非法回落默认 5,钳到 1~20)。
   // 存 number 会 Number('')===0 回填,删出 0 后再也删不掉(线上实测:5→backspace→0→删不掉)。
   const [roundsText, setRoundsText] = useState('5')
+  // 归属会话:面板与气泡的会话域主键,来自打开面板那一刻的当前会话(prefillSid/liveSid)。
+  const ownerSid = props.ownerSid
   // 跟局 id:聊天开局后模型返回的会话 id,面板粘贴即看实况。
   const [followId, setFollowId] = useState('')
   // targetCwd 面板不再露:面板开局自动继承会话 cwd;HTTP 建单默认进程目录。
@@ -423,35 +432,39 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [status, setStatus] = useState('idle')
   // 面板刷新/重开后自动找回仍在跑的辩论:挂载时查 /api/active 兜底，避免"辩论中对话框和气泡不见"。
   const [restoredActiveId, setRestoredActiveId] = useState<string | null>(null)
+  // 页面刷新/重开后自动找回仍在跑的辩论:只找回归属本会话的(/api/active 按 sid 过滤),
+  // 不把别的会话的辩论弹到当前会话里。
   useEffect(() => {
-    if (status !== 'idle' || sessionId !== null) return
+    if (status !== 'idle' || sessionId !== null || ownerSid === '') return
     let alive = true
     void (async () => {
       try {
-        const r = await api<{ ok: boolean; id?: string | null }>('active', {})
+        const r = await api<{ ok: boolean; id?: string | null }>('active', { sid: ownerSid })
         if (!alive || !r.ok || !r.id) return
         setRestoredActiveId(r.id)
       } catch { /* host 无路由/网络失败时保持 idle */ }
     })()
     return () => { alive = false }
-  }, [status, sessionId])
+  }, [status, sessionId, ownerSid])
   useEffect(() => {
     if (restoredActiveId === null || status !== 'idle') return
     void follow(restoredActiveId)
     setRestoredActiveId(null)
   }, [restoredActiveId, status])
   // 已结束的辩论也要能从面板点开,避免刷新后"辩论不见了"。
-  const [history, setHistory] = useState<Array<{ id: string; question: string; status: string; createdAt: number }>>([])
+  // 只列归属本会话的历史局(会话域),不显示别的会话的辩论。
+  const [history, setHistory] = useState<Array<{ id: string; question: string; status: string; createdAt: number; parentSid?: string | null }>>([])
   useEffect(() => {
+    if (ownerSid === '') return
     let alive = true
     void (async () => {
       try {
-        const r = await api<{ ok: boolean; sessions?: typeof history }>('history', {})
+        const r = await api<{ ok: boolean; sessions?: typeof history }>('history', { sid: ownerSid })
         if (alive && r.ok && Array.isArray(r.sessions)) setHistory(r.sessions.slice(0, 20))
       } catch { /* host 无路由时忽略 */ }
     })()
     return () => { alive = false }
-  }, [])
+  }, [ownerSid])
   // Esc 监听只挂一次,用 ref 读最新状态/关闭回调,避免闭包锁死初始 'idle'。
   const statusRef = useRef(status)
   statusRef.current = status
@@ -650,6 +663,18 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 实况自动滚到底:新条目进来才滚,用户往上翻看历史时不抢滚动。
   const feedRef = useRef<HTMLDivElement | null>(null)
   const stickRef = useRef(true)
+  const feedRefForDismiss = feedRef
+
+  // 当前会话归属的面板可能被用户手工 ✕ 关闭(closePanel 清 ownerSid 后 notifyOpen),
+  // 此时推掉轮询与面板,避免已经被关掉的气泡又因后续 state 变化复现。
+  const [dismissed, setDismissed] = useState(false)
+  useEffect(() => {
+    return subscribeOpen((on) => {
+      if (on || isDebateOwner(ownerSid)) return
+      setDismissed(true)
+      if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
+    })
+  }, [ownerSid])
 
   const poll = useCallback(async (id: string) => {
     try {
@@ -675,13 +700,16 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       if (s.status === 'done' || s.status === 'failed' || s.status === 'stopped') {
         if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
         if (s.status === 'failed') setError(s.error ?? 'failed')
-        // 结束保留气泡(不自动展开/关闭):点气泡查看结果,点气泡 ✕ 才手动关闭。
+        // 结束态保留气泡等检查:点气泡查看结果,点气泡 ✕ 才手工关闭;
+        // 同会话下次开新辩论时由 setPanelOpen(sid) 替换归属,旧面板自然卸载。
         setMinimized(true)
       }
     } catch (e) {
+      // 切会话后原会话面板的轮询报错不应贴到新会话的面板上。
+      if (!isDebateOwner(ownerSid) && activeSid() !== '' && activeSid() !== ownerSid) return
       setError(String(e))
     }
-  }, [])
+  }, [ownerSid])
 
   /**
    * 版本对账取数(15s 一次,开销 = 一次 stat + 读一个小 JSON)。
@@ -715,7 +743,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   }, [])
 
   useEffect(() => () => {
-    if (timer.current !== null) window.clearInterval(timer.current)  }, [])
+    if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
+  }, [])
 
   /** 轮数提交值:空/非法回落默认 5,钳到 1~20(host 侧 normalizeConfig 同口径再兜底)。 */
   const roundsToSubmit = (): number => {
@@ -808,6 +837,9 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     timer.current = window.setInterval(() => { void poll(sid) }, 2000)
     void poll(sid)
   }
+
+  // 面板被手工 ✕ 关闭后就不要再渲染轮询结果:直接收起,等用户在归属会话重新开面板。
+  if (dismissed) return null
 
   // 单一「停止」键:停后台辩论 + 停发起会话回合(留住用户刚说的话)。
   // 停止只结束运行、面板与记录保留;用户再点 ✕ 才彻底关闭面板。
@@ -1292,24 +1324,35 @@ function TurnCard(props: { turn: Turn }): React.ReactNode {
   )
 }
 function DebateRoot(props: { useSessions?: (s: unknown) => unknown }): React.ReactNode {
-  const [open, setOpen] = useState(panelOpen)
+  const [open, setOpen] = useState(getDebateOwnerSid() !== '')
+  // 当前会话 id: DebateRoot 是常驻根,从 props.useSessions 读实时 current;
+  // 读不到时回落模块缓存 currentSid(InputEntry 每次渲染都会刷新)。
+  let currentSid = ''
+  try {
+    const snap = props.useSessions ? (props.useSessions((s: unknown) => s) as { current?: unknown }) : undefined
+    if (typeof snap?.current === 'string' && snap.current !== '') currentSid = snap.current
+  } catch { /* store 不可用回落 currentSid */ }
+  if (currentSid === '') currentSid = activeSid()
+  // 辩论气泡是会话域的:只渲染归属当前会话的那一个,切到别的会话就不显示。
+  const ownerSid = getDebateOwnerSid()
+  const visible = open && ownerSid !== '' && (currentSid === '' || ownerSid === currentSid)
   const [taskOpen, setTaskOpen] = useState(taskPanelOpen)
   useEffect(() => subscribeOpen(setOpen), [])
   useEffect(() => subscribeTaskOpen(setTaskOpen), [])
-  // 根级找回运行中辩论:页面刷新后 DebateDialog 根本不会挂载,只有常驻的 DebateRoot
-  // 能查 /api/active 并自动打开面板,否则"辩论中对话框和气泡全不见"。
+  // 根级找回运行中辩论:页面刷新后 DebateDialog 根本不会挂载,由常驻 DebateRoot
+  // 查 /api/active(按当前会话过滤)并按辩论自己的 parentSid 恢复面板归属。
   useEffect(() => {
     let alive = true
     void (async () => {
       try {
-        const r = await api<{ ok: boolean; id?: string | null }>('active', {})
-        if (alive && r.ok && r.id) setPanelOpen(true)
+        const r = await api<{ ok: boolean; id?: string | null; parentSid?: string | null }>('active', { sid: currentSid })
+        if (alive && r.ok && r.id) setPanelOpen(r.parentSid ?? currentSid)
       } catch { /* host 无路由时保持现状 */ }
     })()
     return () => { alive = false }
-  }, [])
+  }, [currentSid])
   useEffect(() => {
-    openPanel = () => setPanelOpen(true)
+    openPanel = (sid: string) => setPanelOpen(sid)
     return () => { if (openPanel !== null) openPanel = null }
   }, [])
   useEffect(() => {
@@ -1318,13 +1361,13 @@ function DebateRoot(props: { useSessions?: (s: unknown) => unknown }): React.Rea
   }, [])
   return (
     <>
-      {open && <DebateDialog onClose={() => setPanelOpen(false)} useSessions={props.useSessions} />}
+      {visible && <DebateDialog key={ownerSid} onClose={() => closePanel(ownerSid)} useSessions={props.useSessions} ownerSid={ownerSid} />}
       {taskOpen && <TaskDialog onClose={() => setTaskPanelOpen(false)} useSessions={props.useSessions} />}
     </>
   )
 }
 
-function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?: InputActs }): React.ReactNode {
+function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?: InputActs; scopedSid: string }): React.ReactNode {
   // 订阅草稿:有内容才亮,无内容置灰(v0.2 入口规则)。
   let draft = ''
   try {
@@ -1342,8 +1385,9 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
     // 草稿收进辩题起点(面板可改);草稿不清,留给用户自己发。
     // 空草稿也允许：进入面板后再输入题，不必先在输入框打字。
     prefillQuestion = draft.trim()
-    prefillSid = typeof currentSid === 'string' ? currentSid : ''
-    openPanel?.()
+    // 会话域归属以本输入框的 scopedSid 为准,不取全局 currentSid(异步刷新可能落后于切会话)。
+    prefillSid = props.scopedSid
+    if (props.scopedSid !== '') openPanel?.(props.scopedSid)
   }
   useEffect(() => {
     if (!menu) return
@@ -1405,7 +1449,7 @@ function InputEntry(props: { useInput?: (s: unknown) => unknown; inputActions?: 
     }
     return () => { bridgeInsert = null; clearDraftOnStart = null }
   }, [actions])
-  return <InputButton useInput={props.useInput} inputActions={props.inputActions} />
+    return <InputButton useInput={props.useInput} inputActions={props.inputActions} scopedSid={scopedSid} />
 }
 
 /** 扫描条目(host /api/task/scan 原样)。 */

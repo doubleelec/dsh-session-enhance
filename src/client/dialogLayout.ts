@@ -175,3 +175,31 @@ export function anchorMiniToComposer(
 export function canCloseDebatePanel(status: string): boolean {
   return status === 'done' || status === 'failed' || status === 'stopped'
 }
+
+/**
+ * 辩论面板/气泡的会话域归属:同一时刻只保留一个辩论面板,它属于发起会话 `ownerSid`。
+ * - 空归属 = 无面板;
+ * - 切到别的会话:面板仍挂在原会话,当前会话不显示(但轮询照跑,切回去就能看到进度);
+ * - 同会话开新辩论:新面板替换旧面板(旧结果仍可由历史局查看);
+ * - 结束态气泡留待用户检查后手工点 ✕ 关闭,关闭只清归属、不中断后台辩论。
+ */
+let ownerSid = ''
+
+export function getDebateOwnerSid(): string {
+  return ownerSid
+}
+
+/** 打开/占有一个辩论面板(同会话重复打开保持不变,换会话开新局则替换归属)。 */
+export function setDebateOwnerSid(sid: string): void {
+  ownerSid = sid
+}
+
+/** 手工关闭面板:仅清归属,不影响后台辩论与持久化记录。 */
+export function clearDebateOwnerSid(sid?: string): void {
+  if (sid === undefined || ownerSid === sid) ownerSid = ''
+}
+
+/** 当前会话是否应显示辩论面板/气泡。 */
+export function isDebateOwner(sid: string): boolean {
+  return ownerSid !== '' && ownerSid === sid
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth } from '../../src/client/dialogLayout'
+import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, clearDebateOwnerSid, getDebateOwnerSid, isDebateOwner, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, setDebateOwnerSid } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -142,12 +142,59 @@ describe('canCloseDebatePanel', () => {
   it('reattaches to a running debate on mount and mirrors via resumed session', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const host = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
-    expect(jsx).toContain("api<{ ok: boolean; id?: string | null }>('active', {})")
+    expect(jsx).toContain("api<{ ok: boolean; id?: string | null; parentSid?: string | null }>('active', { sid: currentSid })")
+    expect(jsx).toContain("api<{ ok: boolean; id?: string | null }>('active', { sid: ownerSid })")
     expect(jsx).toContain('void follow(restoredActiveId)')
     expect(host).toContain("path: '/dsh-session-enhance/api/active'")
     expect(host).toContain('acquireMirrorParent(')
     expect(host).toContain('ss?.get?.(sid)')
     expect(host).toContain('mirror(mirrorParent, session')
+  })
+
+  it('scopes the debate bubble to the owning session and keeps it until manual close', () => {
+    const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
+    const host = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
+    // 根常驻:只渲染归属当前会话的那一个,切会话时气泡不在新会话显示。
+    expect(jsx).toContain('const ownerSid = getDebateOwnerSid()')
+    expect(jsx).toContain('const visible = open && ownerSid !== \'\' && (currentSid === \'\' || ownerSid === currentSid)')
+    expect(jsx).toContain('{visible && <DebateDialog key={ownerSid} onClose={() => closePanel(ownerSid)} useSessions={props.useSessions} ownerSid={ownerSid} />}')
+    expect(jsx).toContain("api<{ ok: boolean; sessions?: typeof history }>('history', { sid: ownerSid })")
+    // 开面板按当前会话归属,气泡 ✕ / 面板 ✕ 走 closePanel(清归属,不自动替换)。
+    expect(jsx).toContain('openPanel = (sid: string) => setPanelOpen(sid)')
+    expect(jsx).toContain('const closePanel = (sid?: string): void => { clearDebateOwnerSid(sid); notifyOpen() }')
+    // host:建单即记 parentSid,/active 按 sid 过滤并回 parentSid。
+    expect(host).toContain("session.parentSid = typeof body.sid === 'string' && body.sid.trim() !== '' ? body.sid.trim() : null")
+    expect(host).toContain('.filter((s) => sid === \'\' || s.parentSid === sid)')
+    expect(jsx).toContain("if (alive && r.ok && r.id) setPanelOpen(r.parentSid ?? currentSid)")
+    expect(host).toContain("path: '/dsh-session-enhance/api/history'")
+    expect(host).toContain('parentSid: active?.parentSid ?? null')
+    // 结束态:轮询终态只收起为气泡,不自动关闭;关闭走手工 ✕ 清归属。
+    expect(jsx).toContain("setMinimized(true)")
+    expect(jsx).not.toContain('setPanelOpen(false)')
+    // 被手工关闭后归属清除,轮询停止(setDismissed 路径)。
+    expect(jsx).toContain('isDebateOwner(ownerSid)')
+    expect(jsx).toContain("if (!isDebateOwner(ownerSid) && activeSid() !== '' && activeSid() !== ownerSid)")
+  })
+
+  it('debate owner sid stores one owner, replaces on new open, and clears only its own', () => {
+    clearDebateOwnerSid()
+    expect(getDebateOwnerSid()).toBe('')
+    expect(isDebateOwner('sid-a')).toBe(false)
+    setDebateOwnerSid('sid-a')
+    expect(isDebateOwner('sid-a')).toBe(true)
+    expect(isDebateOwner('sid-b')).toBe(false)
+    // 同会话下次开新辩论:归属不变,气泡被替换(旧面板经 key ���载)。
+    setDebateOwnerSid('sid-a')
+    expect(getDebateOwnerSid()).toBe('sid-a')
+    // 换到别的会话开新辩论:归属被替换,旧会话气泡不再显示。
+    setDebateOwnerSid('sid-b')
+    expect(getDebateOwnerSid()).toBe('sid-b')
+    // 手工 ✕ 关闭只清本会话(带 sid 参数时只清匹配的归属)。
+    clearDebateOwnerSid('sid-a')
+    expect(getDebateOwnerSid()).toBe('sid-b')
+    clearDebateOwnerSid('sid-b')
+    expect(getDebateOwnerSid()).toBe('')
+    clearDebateOwnerSid()
   })
 
   it('disables Start while prompt refinement is in flight', () => {
