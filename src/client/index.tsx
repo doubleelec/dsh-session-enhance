@@ -35,6 +35,7 @@ import {
   clampMiniPos, anchorMiniToComposer, MINI_POS_KEY,
   canCloseDebatePanel,
   getDebateOwnerSid, setDebateOwnerSid, clearDebateOwnerSid, isDebateOwner,
+  getDebateMinimized, setDebateMinimized,
 } from './dialogLayout'
 import { loadDebateModelPrefs, saveDebateModelPrefs, indexOfModelOption, type DebateModelPrefs } from './modelPrefs'
 
@@ -525,7 +526,12 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const [progress, setProgress] = useState('')
   // 窗口态:全屏罩会话区 / 最小化缩成胶囊(轮询不停,恢复即见最新实况)。
   const [fullscreen, setFullscreen] = useState(false)
-  const [minimized, setMinimized] = useState(false)
+  // 窗口态按会话记忆:切到别的会话再切回来,仍保持离开时是气泡还是对话框。
+  const [minimized, setMinimizedState] = useState(() => getDebateMinimized(props.ownerSid))
+  const setMinimized = useCallback((v: boolean): void => {
+    setDebateMinimized(props.ownerSid, v)
+    setMinimizedState(v)
+  }, [props.ownerSid])
   const [fullRect, setFullRect] = useState({ top: 0, left: 16, width: 640, height: 480 })
   // 手动尺寸:localStorage 持久化,双击拉手恢复默认。
   const [manualH, setManualH] = useState<number | null>(() => loadManualHeight())
@@ -663,16 +669,15 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 实况自动滚到底:新条目进来才滚,用户往上翻看历史时不抢滚动。
   const feedRef = useRef<HTMLDivElement | null>(null)
   const stickRef = useRef(true)
-  const feedRefForDismiss = feedRef
-
   // 当前会话归属的面板可能被用户手工 ✕ 关闭(closePanel 清 ownerSid 后 notifyOpen),
   // 此时推掉轮询与面板,避免已经被关掉的气泡又因后续 state 变化复现。
   const [dismissed, setDismissed] = useState(false)
   useEffect(() => {
     return subscribeOpen((on) => {
       if (on || isDebateOwner(ownerSid)) return
-      setDismissed(true)
-      if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
+      // 切走/重开新局导致的卸载不在这里处置:窗口态已按会话存在 dialogLayout,
+      // 切回原会话重挂载时会自动恢复气泡/对话框与轮询。
+      clearDebateOwnerSid(ownerSid)
     })
   }, [ownerSid])
 
@@ -837,9 +842,6 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     timer.current = window.setInterval(() => { void poll(sid) }, 2000)
     void poll(sid)
   }
-
-  // 面板被手工 ✕ 关闭后就不要再渲染轮询结果:直接收起,等用户在归属会话重新开面板。
-  if (dismissed) return null
 
   // 单一「停止」键:停后台辩论 + 停发起会话回合(留住用户刚说的话)。
   // 停止只结束运行、面板与记录保留;用户再点 ✕ 才彻底关闭面板。

@@ -184,6 +184,8 @@ export function canCloseDebatePanel(status: string): boolean {
  * - 结束态气泡留待用户检查后手工点 ✕ 关闭,关闭只清归属、不中断后台辩论。
  */
 let ownerSid = ''
+/** 面板窗口态(气泡/对话框)按会话保留:切走再切回不应把已收起的气泡重开成对话框。 */
+const ownerMinimized = new Map<string, boolean>()
 
 export function getDebateOwnerSid(): string {
   return ownerSid
@@ -196,10 +198,22 @@ export function setDebateOwnerSid(sid: string): void {
 
 /** 手工关闭面板:仅清归属,不影响后台辩论与持久化记录。 */
 export function clearDebateOwnerSid(sid?: string): void {
-  if (sid === undefined || ownerSid === sid) ownerSid = ''
+  const target = sid ?? ownerSid
+  if (ownerSid === target) ownerSid = ''
+  ownerMinimized.delete(target)
 }
 
 /** 当前会话是否应显示辩论面板/气泡。 */
 export function isDebateOwner(sid: string): boolean {
   return ownerSid !== '' && ownerSid === sid
+}
+
+/** 读该会话保存的窗口态;首次打开(无记录)默认对话框。 */
+export function getDebateMinimized(sid: string): boolean {
+  return ownerMinimized.get(sid) ?? false
+}
+
+/** 记住该会话的窗口态(收起为气泡 / 展开对话框),切会话时只隐藏不重置。 */
+export function setDebateMinimized(sid: string, minimized: boolean): void {
+  ownerMinimized.set(sid, minimized)
 }

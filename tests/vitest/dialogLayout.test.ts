@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, clearDebateOwnerSid, getDebateOwnerSid, isDebateOwner, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, setDebateOwnerSid } from '../../src/client/dialogLayout'
+import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, clearDebateOwnerSid, getDebateMinimized, getDebateOwnerSid, isDebateOwner, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, setDebateMinimized, setDebateOwnerSid } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -174,6 +174,10 @@ describe('canCloseDebatePanel', () => {
     // 被手工关闭后归属清除,轮询停止(setDismissed 路径)。
     expect(jsx).toContain('isDebateOwner(ownerSid)')
     expect(jsx).toContain("if (!isDebateOwner(ownerSid) && activeSid() !== '' && activeSid() !== ownerSid)")
+    // 窗口态按会话记忆:切走再切回不把气泡重开成对话框。
+    expect(jsx).toContain('const [minimized, setMinimizedState] = useState(() => getDebateMinimized(props.ownerSid))')
+    expect(jsx).toContain('setDebateMinimized(props.ownerSid, v)')
+    expect(jsx).not.toContain('if (dismissed) return null')
   })
 
   it('debate owner sid stores one owner, replaces on new open, and clears only its own', () => {
@@ -195,6 +199,26 @@ describe('canCloseDebatePanel', () => {
     clearDebateOwnerSid('sid-b')
     expect(getDebateOwnerSid()).toBe('')
     clearDebateOwnerSid()
+  })
+
+  it('remembers bubble vs dialog per session across session switches', () => {
+    clearDebateOwnerSid('sid-a')
+    clearDebateOwnerSid('sid-b')
+    expect(getDebateMinimized('sid-a')).toBe(false)
+    setDebateOwnerSid('sid-a')
+    setDebateMinimized('sid-a', true) // 结束态气泡 / 建单即气泡
+    // 切到 B 会话:A 的窗口态不变,B 是独立会话,默认对话框
+    setDebateOwnerSid('sid-b')
+    expect(getDebateMinimized('sid-a')).toBe(true)
+    expect(getDebateMinimized('sid-b')).toBe(false)
+    // 切回 A:仍是气泡,不会变对话框
+    setDebateOwnerSid('sid-a')
+    expect(getDebateMinimized('sid-a')).toBe(true)
+    // 手工 ✕ 关闭 A:清归属与窗口态;下次同会话开新辩论回归默认对话框
+    clearDebateOwnerSid('sid-a')
+    expect(getDebateOwnerSid()).toBe('')
+    expect(getDebateMinimized('sid-a')).toBe(false)
+    clearDebateOwnerSid('sid-b')
   })
 
   it('disables Start while prompt refinement is in flight', () => {
