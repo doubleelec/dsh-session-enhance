@@ -1,7 +1,7 @@
 {
   "id": "elec-session-enhance",
   "name": "会话增强 (Session Enhance)",
-  "version": "0.15.5",
+  "version": "0.15.6",
   "description": "Session Enhance — 开放辩题的结构化辩论插件：建构/挑战/制图三角色后台直驱，输出决策摘要与成果地图 | Deliberation plugin for DeepSeek Harness: builder/challenger/synthesizer rounds producing a decision summary and five-piece argument map.",
   "kind": "dynamic-cordis-plugin",
   "platforms": {

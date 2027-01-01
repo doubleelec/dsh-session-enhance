@@ -36,6 +36,7 @@ import {
   canCloseDebatePanel,
   getDebateOwnerSid, setDebateOwnerSid, clearDebateOwnerSid, isDebateOwner,
   getDebateMinimized, setDebateMinimized,
+  getDebateSessionId, setDebateSessionId, clearDebateSessionId, isDismissedDebateSession,
 } from './dialogLayout'
 import { loadDebateModelPrefs, saveDebateModelPrefs, indexOfModelOption, type DebateModelPrefs } from './modelPrefs'
 
@@ -249,6 +250,9 @@ const subscribeOpen = (fn: (v: boolean) => void): (() => void) => { openListener
 const notifyOpen = (): void => { const on = getDebateOwnerSid() !== ''; openListeners.forEach((fn) => fn(on)) }
 const setPanelOpen = (sid: string): void => { setDebateOwnerSid(sid); notifyOpen() }
 const closePanel = (sid?: string): void => { clearDebateOwnerSid(sid); notifyOpen() }
+const expandListeners = new Set<(sid: string) => void>()
+const subscribeExpand = (fn: (sid: string) => void): (() => void) => { expandListeners.add(fn); return () => { expandListeners.delete(fn) } }
+const requestExpand = (sid: string): void => { expandListeners.forEach((fn) => fn(sid)) }
 // 多仓任务面板(ADR-0025):与辩论面板同为 shell.overlay 对话框,独立开关。
 // 原生发送键不可拦截(inputActions 全仓只有 setDraft),任务启动必须走面板显式按钮。
 let openTaskPanel: (() => void) | null = null
@@ -262,6 +266,13 @@ let prefillSid = ''
 let prefillTaskDesc = ''
 // 当前会话 id(input.right 是 session scope,标准 props 自带 sessionId,入口每次渲染更新)。
 let currentSid = ''
+const sidListeners = new Set<(sid: string) => void>()
+const subscribeSid = (fn: (sid: string) => void): (() => void) => { sidListeners.add(fn); return () => { sidListeners.delete(fn) } }
+const setCurrentSid = (sid: string): void => {
+  if (sid === '' || currentSid === sid) return
+  currentSid = sid
+  sidListeners.forEach((fn) => fn(sid))
+}
 /** 读取输入桥最近一次看到的会话 id(供 DebateRoot 等常驻组件做会话域回落)。 */
 function activeSid(): string {
   return currentSid
@@ -439,9 +450,17 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     if (status !== 'idle' || sessionId !== null || ownerSid === '') return
     let alive = true
     void (async () => {
+      // 先恢复本会话已记住的辩论(含已结束局),避免切会话回来/刷新后气泡丢状态。
+      const remembered = getDebateSessionId(ownerSid)
+      if (remembered) {
+        if (!alive) return
+        setRestoredActiveId(remembered)
+        return
+      }
       try {
         const r = await api<{ ok: boolean; id?: string | null }>('active', { sid: ownerSid })
-        if (!alive || !r.ok || !r.id) return
+        // 手工 ✕ 关掉的旧局不再借 /api/active 自动复活成气泡。
+        if (!alive || !r.ok || !r.id || isDismissedDebateSession(ownerSid, r.id)) return
         setRestoredActiveId(r.id)
       } catch { /* host 无路由/网络失败时保持 idle */ }
     })()
@@ -449,7 +468,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   }, [status, sessionId, ownerSid])
   useEffect(() => {
     if (restoredActiveId === null || status !== 'idle') return
-    void follow(restoredActiveId)
+    // 恢复的若是已结束局且用户上次选的是对话框,别在终态轮询里强制收回气泡。
+    void follow(restoredActiveId, !getDebateMinimized(ownerSid))
     setRestoredActiveId(null)
   }, [restoredActiveId, status])
   // 已结束的辩论也要能从面板点开,避免刷新后"辩论不见了"。
@@ -532,6 +552,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
     setDebateMinimized(props.ownerSid, v)
     setMinimizedState(v)
   }, [props.ownerSid])
+  // 同会话再次点“创建辩论”时,已挂载的结束态气泡也展开成对话框。
+  useEffect(() => subscribeExpand((sid) => {
+    if (sid !== ownerSid) return
+    setMinimized(false)
+  }), [ownerSid, setMinimized])
   const [fullRect, setFullRect] = useState({ top: 0, left: 16, width: 640, height: 480 })
   // 手动尺寸:localStorage 持久化,双击拉手恢复默认。
   const [manualH, setManualH] = useState<number | null>(() => loadManualHeight())
@@ -669,18 +694,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   // 实况自动滚到底:新条目进来才滚,用户往上翻看历史时不抢滚动。
   const feedRef = useRef<HTMLDivElement | null>(null)
   const stickRef = useRef(true)
-  // 当前会话归属的面板可能被用户手工 ✕ 关闭(closePanel 清 ownerSid 后 notifyOpen),
-  // 此时推掉轮询与面板,避免已经被关掉的气泡又因后续 state 变化复现。
-  const [dismissed, setDismissed] = useState(false)
-  useEffect(() => {
-    return subscribeOpen((on) => {
-      if (on || isDebateOwner(ownerSid)) return
-      // 切走/重开新局导致的卸载不在这里处置:窗口态已按会话存在 dialogLayout,
-      // 切回原会话重挂载时会自动恢复气泡/对话框与轮询。
-      clearDebateOwnerSid(ownerSid)
-    })
-  }, [ownerSid])
-
+  // 用户显式点开查看结果(历史/恢复对话框)时,终态轮询不把对话框强行收回气泡。
+  const keepExpandedRef = useRef(false)
   const poll = useCallback(async (id: string) => {
     try {
       const s = await api<StateResp>('state', { id })
@@ -705,9 +720,13 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
       if (s.status === 'done' || s.status === 'failed' || s.status === 'stopped') {
         if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null }
         if (s.status === 'failed') setError(s.error ?? 'failed')
-        // 结束态保留气泡等检查:点气泡查看结果,点气泡 ✕ 才手工关闭;
-        // 同会话下次开新辩论时由 setPanelOpen(sid) 替换归属,旧面板自然卸载。
-        setMinimized(true)
+        if (keepExpandedRef.current) {
+          keepExpandedRef.current = false
+        } else {
+          // 结束态保留气泡等检查:点气泡查看结果,点气泡 ✕ 才手工关闭;
+          // 同会话下次开新辩论时由 setPanelOpen(sid) 替换归属,旧面板自然卸载。
+          setMinimized(true)
+        }
       }
     } catch (e) {
       // 切会话后原会话面板的轮询报错不应贴到新会话的面板上。
@@ -784,6 +803,8 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   const start = async (): Promise<void> => {
     // 优化请求在飞时题目尚未定稿,禁止开局,避免开始的到底是原文还是优化结果含糊。
     if (refining) return
+    // 同会话新开辩论:清掉旧局 sessionId 绑定,避免把旧结果错当新局。
+    clearDebateSessionId(ownerSid)
     setError(null); setInterruptNote(null); setTurns([]); setCopied(false); setResolved(null); setProgress('')
     setStopReason(null); setRoundAudits([]); setMode(''); setMirrorCount(0); setMirrorError(null); setStreams({}); setDecision(null)
     stickRef.current = true
@@ -829,9 +850,11 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
   }
 
   /** 跟局:模型开局返回会话 id 后,面板用此 id 轮询实况(展示专用,不建单)。 */
-  const follow = async (id: string): Promise<void> => {
+  const follow = async (id: string, keepExpanded = false): Promise<void> => {
     const sid = id.trim()
     if (sid === '') return
+    keepExpandedRef.current = keepExpanded
+    setDebateSessionId(ownerSid, sid)
     setError(null); setInterruptNote(null); setTurns([]); setCopied(false); setResolved(null); setProgress('')
     setStopReason(null); setRoundAudits([]); setMode(''); setMirrorCount(0); setMirrorError(null); setStreams({}); setDecision(null)
     stickRef.current = true
@@ -1165,7 +1188,7 @@ function DebateDialog(props: { onClose: () => void; useSessions?: (s: unknown) =
             <span>最近辩论(点开查看结果)</span>
             <select
               value=""
-              onChange={(e) => { if (e.target.value !== '') void follow(e.target.value) }}
+              onChange={(e) => { if (e.target.value !== '') void follow(e.target.value, true) }}
             >
               <option value="">选择历史辩论…</option>
               {history.map((h) => (
@@ -1325,34 +1348,68 @@ function TurnCard(props: { turn: Turn }): React.ReactNode {
     </div>
   )
 }
+/** 从 0.4.0 会话快照订阅主视图会话 id(照抄 layout DocumentTitle),快照无 current 时兜底空串。 */
+function useRetainedSid(useSessions?: (s: unknown) => unknown): string {
+  const noop = (): string => ''
+  const hook = useSessions ?? noop
+  try {
+    const sid = hook((s: unknown) => {
+      const byId = (s as { byId?: Record<string, { retainedBy?: { mainView?: number } }> }).byId ?? {}
+      const hit = Object.entries(byId).find(([, row]) => (row?.retainedBy?.mainView ?? 0) > 0)?.[0]
+      return hit ?? ''
+    })
+    return typeof sid === 'string' ? sid : ''
+  } catch { return '' }
+}
+
 function DebateRoot(props: { useSessions?: (s: unknown) => unknown }): React.ReactNode {
   const [open, setOpen] = useState(getDebateOwnerSid() !== '')
   // 当前会话 id: DebateRoot 是常驻根,从 props.useSessions 读实时 current;
   // 读不到时回落模块缓存 currentSid(InputEntry 每次渲染都会刷新)。
-  let currentSid = ''
-  try {
-    const snap = props.useSessions ? (props.useSessions((s: unknown) => s) as { current?: unknown }) : undefined
-    if (typeof snap?.current === 'string' && snap.current !== '') currentSid = snap.current
-  } catch { /* store 不可用回落 currentSid */ }
-  if (currentSid === '') currentSid = activeSid()
+  // 订阅 currentSid 变化强制重渲染:否则仅靠模块缓存更新时 visible 会用到旧 sid。
+  const [, setSidTick] = useState('')
+  useEffect(() => subscribeSid(setSidTick), [])
+  const currentSid = useRetainedSid(props.useSessions) || activeSid()
   // 辩论气泡是会话域的:只渲染归属当前会话的那一个,切到别的会话就不显示。
   const ownerSid = getDebateOwnerSid()
   const visible = open && ownerSid !== '' && (currentSid === '' || ownerSid === currentSid)
   const [taskOpen, setTaskOpen] = useState(taskPanelOpen)
   useEffect(() => subscribeOpen(setOpen), [])
   useEffect(() => subscribeTaskOpen(setTaskOpen), [])
-  // 根级找回运行中辩论:页面刷新后 DebateDialog 根本不会挂载,由常驻 DebateRoot
+  // 根级找回本会话辩论:页面刷新后 DebateDialog 根本不会挂载,由常驻 DebateRoot
   // 查 /api/active(按当前会话过滤)并按辩论自己的 parentSid 恢复面板归属。
   useEffect(() => {
     let alive = true
     void (async () => {
       try {
-        const r = await api<{ ok: boolean; id?: string | null; parentSid?: string | null }>('active', { sid: currentSid })
-        if (alive && r.ok && r.id) setPanelOpen(r.parentSid ?? currentSid)
+        if (currentSid === '') return
+        if (isDebateOwner(currentSid)) {
+          // 归属已在但组件尚未挂载(理论上不该发生)时兜底打开。
+          if (!open) setOpen(true)
+          return
+        }
+        // 已有该会话记忆时由 DebateDialog 自己恢复,避免重复打扰。
+        const remembered = getDebateSessionId(currentSid)
+        if (remembered) {
+          if (getDebateOwnerSid() === '' || isDebateOwner(currentSid)) {
+            if (!isDismissedDebateSession(currentSid, remembered)) setPanelOpen(currentSid)
+          }
+          return
+        }
+        const r = await api<{ ok: boolean; id?: string | null; parentSid?: string | null; status?: string | null }>('active', { sid: currentSid })
+        if (!alive || !r.ok || !r.id) return
+        const sid = r.parentSid ?? currentSid
+        if (isDismissedDebateSession(sid, r.id)) return
+        if (getDebateOwnerSid() !== '') return
+        setPanelOpen(sid)
+        setDebateSessionId(sid, r.id)
+        // 结束态恢复为气泡,避免切回会话突然弹出完整对话框。
+        if (r.status && r.status !== 'running' && r.status !== 'polling') setDebateMinimized(sid, true)
+        else setDebateMinimized(sid, getDebateMinimized(sid))
       } catch { /* host 无路由时保持现状 */ }
     })()
     return () => { alive = false }
-  }, [currentSid])
+  }, [currentSid, open])
   useEffect(() => {
     openPanel = (sid: string) => setPanelOpen(sid)
     return () => { if (openPanel !== null) openPanel = null }
@@ -1389,7 +1446,12 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
     prefillQuestion = draft.trim()
     // 会话域归属以本输入框的 scopedSid 为准,不取全局 currentSid(异步刷新可能落后于切会话)。
     prefillSid = props.scopedSid
-    if (props.scopedSid !== '') openPanel?.(props.scopedSid)
+    if (props.scopedSid !== '') {
+      // 同会话再次点“创建辩论”:展开面板给用户输入新题;旧结束局保留为历史,开始新局时再清绑定。
+      setDebateMinimized(props.scopedSid, false)
+      openPanel?.(props.scopedSid)
+      requestExpand(props.scopedSid)
+    }
   }
   useEffect(() => {
     if (!menu) return
@@ -1435,7 +1497,7 @@ function InputButton(props: { useInput?: (s: unknown) => unknown; inputActions?:
 function InputEntry(props: { useInput?: (s: unknown) => unknown; inputActions?: InputActs; sessionId?: unknown }): React.ReactNode {
   const actions = props.inputActions
   const scopedSid = resolveSessionId(props.sessionId)
-  if (scopedSid !== '') currentSid = scopedSid
+  if (scopedSid !== '') setCurrentSid(scopedSid)
   useEffect(() => {
     if (actions && typeof actions.setDraft === 'function') {
       bridgeInsert = (text: string) => {

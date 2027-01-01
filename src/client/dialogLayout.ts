@@ -186,6 +186,52 @@ export function canCloseDebatePanel(status: string): boolean {
 let ownerSid = ''
 /** 面板窗口态(气泡/对话框)按会话保留:切走再切回不应把已收起的气泡重开成对话框。 */
 const ownerMinimized = new Map<string, boolean>()
+/** 每个会话当前关联的辩论 sessionId:切走再切回/页面刷新后可重新跟局,避免结束后气泡丢状态。 */
+const ownerSessionId = new Map<string, string>()
+/** 本页内被用户手工关闭的辩论:切走/切回不应因 host active/history 自动复活。 */
+const ownerDismissedSessionId = new Map<string, string>()
+
+const LS_PREFIX = 'dshe.debate.ui.v1.'
+const loadJson = <T>(key: string): T | null => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return null
+    return JSON.parse(raw) as T
+  } catch { return null }
+}
+const saveJson = (key: string, value: unknown): void => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    window.localStorage.setItem(key, JSON.stringify(value))
+  } catch { /* ignore */ }
+}
+const removeKey = (key: string): void => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    window.localStorage.removeItem(key)
+  } catch { /* ignore */ }
+}
+type Persisted = { sessionId?: string; minimized?: boolean; dismissedSessionId?: string }
+const persist = (sid: string): void => {
+  if (!sid) return
+  const v: Persisted = {
+    sessionId: ownerSessionId.get(sid),
+    minimized: ownerMinimized.get(sid),
+    dismissedSessionId: ownerDismissedSessionId.get(sid),
+  }
+  if (!v.sessionId && v.minimized === undefined && !v.dismissedSessionId) removeKey(LS_PREFIX + sid)
+  else saveJson(LS_PREFIX + sid, v)
+}
+const hydrate = (sid: string): void => {
+  if (!sid) return
+  if (ownerSessionId.has(sid) || ownerMinimized.has(sid) || ownerDismissedSessionId.has(sid)) return
+  const v = loadJson<Persisted>(LS_PREFIX + sid)
+  if (!v) return
+  if (typeof v.sessionId === 'string' && v.sessionId) ownerSessionId.set(sid, v.sessionId)
+  if (typeof v.minimized === 'boolean') ownerMinimized.set(sid, v.minimized)
+  if (typeof v.dismissedSessionId === 'string' && v.dismissedSessionId) ownerDismissedSessionId.set(sid, v.dismissedSessionId)
+}
 
 export function getDebateOwnerSid(): string {
   return ownerSid
@@ -194,13 +240,21 @@ export function getDebateOwnerSid(): string {
 /** 打开/占有一个辩论面板(同会话重复打开保持不变,换会话开新局则替换归属)。 */
 export function setDebateOwnerSid(sid: string): void {
   ownerSid = sid
+  hydrate(sid)
 }
 
 /** 手工关闭面板:仅清归属,不影响后台辩论与持久化记录。 */
 export function clearDebateOwnerSid(sid?: string): void {
   const target = sid ?? ownerSid
+  if (!target) return
+  // 防御:听众可能在 ownerSid 还没 hydrate 时关闭;先取持久化记录,确保旧局被标记 dismissed。
+  hydrate(target)
+  const cur = ownerSessionId.get(target)
+  if (cur) ownerDismissedSessionId.set(target, cur)
   if (ownerSid === target) ownerSid = ''
   ownerMinimized.delete(target)
+  ownerSessionId.delete(target)
+  persist(target)
 }
 
 /** 当前会话是否应显示辩论面板/气泡。 */
@@ -210,10 +264,39 @@ export function isDebateOwner(sid: string): boolean {
 
 /** 读该会话保存的窗口态;首次打开(无记录)默认对话框。 */
 export function getDebateMinimized(sid: string): boolean {
+  hydrate(sid)
   return ownerMinimized.get(sid) ?? false
 }
 
 /** 记住该会话的窗口态(收起为气泡 / 展开对话框),切会话时只隐藏不重置。 */
 export function setDebateMinimized(sid: string, minimized: boolean): void {
   ownerMinimized.set(sid, minimized)
+  persist(sid)
+}
+
+/** 记住该会话当前辩论的 sessionId,用于切会话/重挂载后恢复。 */
+export function setDebateSessionId(sid: string, debateSessionId: string): void {
+  ownerSessionId.set(sid, debateSessionId)
+  // 新/恢复的同 id 会话不再视为已手工关闭。
+  if (ownerDismissedSessionId.get(sid) === debateSessionId) ownerDismissedSessionId.delete(sid)
+  persist(sid)
+}
+
+export function getDebateSessionId(sid: string): string | null {
+  hydrate(sid)
+  return ownerSessionId.get(sid) ?? null
+}
+
+export function isDismissedDebateSession(sid: string, debateSessionId: string): boolean {
+  hydrate(sid)
+  return ownerDismissedSessionId.get(sid) === debateSessionId
+}
+
+/**
+ * 新开一局前清掉旧局 sessionId 关联(旧结果仍在历史里可查)。
+ * 保留 dismissed 记录:开局校验失败时,旧的手工关闭局也不能被 /api/active 拉回。
+ */
+export function clearDebateSessionId(sid: string): void {
+  ownerSessionId.delete(sid)
+  persist(sid)
 }

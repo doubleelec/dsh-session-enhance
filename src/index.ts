@@ -2679,15 +2679,15 @@ export default {
         kind: 'exact',
         path: '/dsh-session-enhance/api/active',
         handler: async (req: DebateHttpRequest, res) => {
-          // 面板刷新/重开后自动找回仍在跑的辩论,避免"辩论中对话框和气泡不见"。
+          // 面板刷新/重开/切会话回归后找回本会话辩论:优先运行中,否则最近一局。
           // 按 sid 过滤:辩论是会话域的,在别的会话里不能把本会话的辩论面板自动弹回来。
           const body = await readJsonBody(req)
           const sid = typeof body.sid === 'string' ? body.sid.trim() : ''
-          const active = [...sessions.values()]
-            .filter((s) => s.status === 'running')
+          const scoped = [...sessions.values()]
             .filter((s) => sid === '' || s.parentSid === sid)
-            .sort((a, b) => b.createdAt - a.createdAt)[0]
-          return writeJson(res, { ok: true, id: active?.id ?? null, parentSid: active?.parentSid ?? null, progress: active?.progress ?? null })
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+          const active = scoped.find((s) => s.status === 'running') ?? scoped[0] ?? null
+          return writeJson(res, { ok: true, id: active?.id ?? null, parentSid: active?.parentSid ?? null, status: active?.status ?? null, progress: active?.progress ?? null })
         },
       },
       {

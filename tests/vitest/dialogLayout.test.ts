@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, clearDebateOwnerSid, getDebateMinimized, getDebateOwnerSid, isDebateOwner, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, setDebateMinimized, setDebateOwnerSid } from '../../src/client/dialogLayout'
+import { anchorMiniToComposer, canCloseDebatePanel, clampDialogHeight, clampDialogWidth, clampStoredHeight, clampStoredWidth, clearDebateOwnerSid, clearDebateSessionId, getDebateMinimized, getDebateOwnerSid, getDebateSessionId, isDebateOwner, isDismissedDebateSession, loadManualHeight, loadManualWidth, saveManualHeight, saveManualWidth, setDebateMinimized, setDebateOwnerSid, setDebateSessionId } from '../../src/client/dialogLayout'
 
 describe('refine row layout', () => {
   it('lays out the refine button and its hint independently of .dshe-btnrow', () => {
@@ -142,9 +142,10 @@ describe('canCloseDebatePanel', () => {
   it('reattaches to a running debate on mount and mirrors via resumed session', () => {
     const jsx = readFileSync(new URL('../../src/client/index.tsx', import.meta.url), 'utf8')
     const host = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
-    expect(jsx).toContain("api<{ ok: boolean; id?: string | null; parentSid?: string | null }>('active', { sid: currentSid })")
+    expect(jsx).toContain("api<{ ok: boolean; id?: string | null; parentSid?: string | null; status?: string | null }>('active', { sid: currentSid })")
     expect(jsx).toContain("api<{ ok: boolean; id?: string | null }>('active', { sid: ownerSid })")
-    expect(jsx).toContain('void follow(restoredActiveId)')
+    expect(jsx).toContain("getDebateSessionId(ownerSid)")
+    expect(jsx).toContain('void follow(restoredActiveId, !getDebateMinimized(ownerSid))')
     expect(host).toContain("path: '/dsh-session-enhance/api/active'")
     expect(host).toContain('acquireMirrorParent(')
     expect(host).toContain('ss?.get?.(sid)')
@@ -165,7 +166,8 @@ describe('canCloseDebatePanel', () => {
     // host:建单即记 parentSid,/active 按 sid 过滤并回 parentSid。
     expect(host).toContain("session.parentSid = typeof body.sid === 'string' && body.sid.trim() !== '' ? body.sid.trim() : null")
     expect(host).toContain('.filter((s) => sid === \'\' || s.parentSid === sid)')
-    expect(jsx).toContain("if (alive && r.ok && r.id) setPanelOpen(r.parentSid ?? currentSid)")
+    expect(jsx).toContain("setPanelOpen(sid)")
+    expect(jsx).toContain("setDebateSessionId(sid, r.id)")
     expect(host).toContain("path: '/dsh-session-enhance/api/history'")
     expect(host).toContain('parentSid: active?.parentSid ?? null')
     // 结束态:轮询终态只收起为气泡,不自动关闭;关闭走手工 ✕ 清归属。
@@ -178,6 +180,58 @@ describe('canCloseDebatePanel', () => {
     expect(jsx).toContain('const [minimized, setMinimizedState] = useState(() => getDebateMinimized(props.ownerSid))')
     expect(jsx).toContain('setDebateMinimized(props.ownerSid, v)')
     expect(jsx).not.toContain('if (dismissed) return null')
+    expect(jsx).toContain('clearDebateSessionId(ownerSid)')
+    expect(jsx).toContain('setDebateSessionId(ownerSid, sid)')
+    // 会话 id 订阅保证切会话/刷新后 visible 与根级恢复用的是实时 sid。
+    expect(jsx).toContain('const setCurrentSid = (sid: string): void =>')
+    expect(jsx).toContain('useEffect(() => subscribeSid(setSidTick), [])')
+    expect(jsx).toContain('const currentSid = useRetainedSid(props.useSessions) || activeSid()')
+    // 已手工关闭的局不得借 /api/active 自动复活。
+    expect(jsx).toContain('isDismissedDebateSession(ownerSid, r.id)')
+    expect(jsx).toContain('isDismissedDebateSession(sid, r.id)')
+    // host /active 返回该会话最近一局(运行中优先,否则最近结束局),带回 status。
+    expect(host).toContain('.sort((a, b) => b.updatedAt - a.updatedAt)')
+    expect(host).toContain('scoped.find((s) => s.status === \'running\') ?? scoped[0] ?? null')
+    expect(host).toContain('status: active?.status ?? null')
+  })
+
+  it('persists finished debate session + bubble state and prevents manual-close resurrection', () => {
+    const store = new Map<string, string>()
+    const fakeWindow = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v) },
+        removeItem: (k: string) => { store.delete(k) },
+      },
+    }
+    ;(globalThis as { window?: unknown }).window = fakeWindow
+    try {
+      clearDebateOwnerSid('sid-persist')
+      setDebateOwnerSid('sid-persist')
+      setDebateSessionId('sid-persist', 'debate-1')
+      setDebateMinimized('sid-persist', true)
+      expect(getDebateSessionId('sid-persist')).toBe('debate-1')
+      expect(getDebateMinimized('sid-persist')).toBe(true)
+      expect(JSON.parse(store.get('dshe.debate.ui.v1.sid-persist') ?? '{}'))
+        .toEqual({ sessionId: 'debate-1', minimized: true })
+      // 手工 ✕ 关闭:归属与气泡态清除,记录 dismissed,切会话/刷新不复活。
+      clearDebateOwnerSid('sid-persist')
+      expect(getDebateOwnerSid()).toBe('')
+      expect(getDebateSessionId('sid-persist')).toBe(null)
+      expect(getDebateMinimized('sid-persist')).toBe(false)
+      expect(isDismissedDebateSession('sid-persist', 'debate-1')).toBe(true)
+      expect(JSON.parse(store.get('dshe.debate.ui.v1.sid-persist') ?? '{}').dismissedSessionId).toBe('debate-1')
+      // 同会话开新辩论:清旧绑定(旧局 dismissed 仍保留,开局失败也不复活),新局不再视为已关闭。
+      clearDebateSessionId('sid-persist')
+      expect(getDebateSessionId('sid-persist')).toBe(null)
+      expect(isDismissedDebateSession('sid-persist', 'debate-1')).toBe(true)
+      setDebateSessionId('sid-persist', 'debate-2')
+      expect(isDismissedDebateSession('sid-persist', 'debate-2')).toBe(false)
+      expect(getDebateSessionId('sid-persist')).toBe('debate-2')
+      clearDebateOwnerSid('sid-persist')
+    } finally {
+      delete (globalThis as { window?: unknown }).window
+    }
   })
 
   it('debate owner sid stores one owner, replaces on new open, and clears only its own', () => {
@@ -251,6 +305,8 @@ describe('canCloseDebatePanel', () => {
     expect(poll).toContain("s.status === 'done' || s.status === 'failed' || s.status === 'stopped'")
     expect(poll).toContain('setMinimized(true)')
     expect(poll).not.toContain('setMinimized(false)')
+    // 用户显式点开查看结果时,终态不强行收回对话框。
+    expect(poll).toContain('if (keepExpandedRef.current)')
   })
 
   it('labels the idle state clearly as not started', () => {

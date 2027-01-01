@@ -62,7 +62,7 @@ dsh plugin --profile web add -w @doubleelec/dsh-session-enhance@latest
 
 ## Version
 
-Current version **v0.15.5** — deliberation-only presentation; route registration unbound on plugin disable/re-enable (ADR-0048), version check aligned with DSH's official running-vs-installed restart semantics (ADR-0047); methodology is a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
+Current version **v0.15.6** — deliberation-only presentation; finished debate bubble survives session switches, page refreshes and host restarts, and is restored only until manually closed; route registration unbound on plugin disable/re-enable (ADR-0048), version check aligned with DSH's official running-vs-installed restart semantics (ADR-0047); methodology is a switchable `MethodologySpec` (`none` / `munger-v1`), with a controlled `none` vs `munger-v1` evaluation. See `docs/action-plan.md` and `docs/efforts/scripted-debate-architecture/evaluation-2026-12-30.md`.
 
 ## Development
 
